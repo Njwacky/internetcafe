@@ -92,6 +92,80 @@ def _extract_cafe_desk_methods(*names: str) -> dict:
 
 
 class InAppUpdaterUnitTests(unittest.TestCase):
+    def test_update_progress_ui_shows_percentage_and_indeterminate_fallback(self):
+        methods = _extract_cafe_desk_methods(
+            '_show_update_progress',
+            '_set_update_progress',
+            '_hide_update_progress',
+        )
+
+        class FakeValue:
+            def __init__(self):
+                self.value = ''
+
+            def set(self, value):
+                self.value = value
+
+        class FakeProgressBar:
+            def __init__(self):
+                self.configurations = []
+                self.values = []
+                self.starts = 0
+                self.stops = 0
+
+            def configure(self, **kwargs):
+                self.configurations.append(kwargs)
+
+            def set(self, value):
+                self.values.append(value)
+
+            def start(self):
+                self.starts += 1
+
+            def stop(self):
+                self.stops += 1
+
+        class FakePanel:
+            def __init__(self):
+                self.grids = 0
+                self.removals = 0
+
+            def grid(self):
+                self.grids += 1
+
+            def grid_remove(self):
+                self.removals += 1
+
+        app = type('FakeApp', (), {})()
+        app.update_progress_panel = FakePanel()
+        app.update_progress_bar = FakeProgressBar()
+        app.update_progress_text = FakeValue()
+        app.update_progress_percent = FakeValue()
+        app._update_progress_mode = 'determinate'
+        for name in ('_show_update_progress', '_set_update_progress', '_hide_update_progress'):
+            setattr(app, name, methods[name].__get__(app, type(app)))
+
+        app._show_update_progress('0.8.6')
+        self.assertEqual(app.update_progress_panel.grids, 1)
+        self.assertEqual(app.update_progress_text.value, 'Downloading Café Desk v0.8.6…')
+        self.assertEqual(app.update_progress_bar.configurations[-1], {'mode': 'indeterminate'})
+        self.assertEqual(app.update_progress_bar.starts, 1)
+
+        app._set_update_progress(1024 * 1024, 4 * 1024 * 1024)
+        self.assertEqual(app.update_progress_bar.configurations[-1], {'mode': 'determinate'})
+        self.assertEqual(app.update_progress_bar.values[-1], 0.25)
+        self.assertEqual(app.update_progress_percent.value, '25%')
+        self.assertIn('1.0 / 4.0 MB', app.update_progress_text.value)
+
+        app._set_update_progress(2 * 1024 * 1024, 0)
+        self.assertEqual(app.update_progress_bar.configurations[-1], {'mode': 'indeterminate'})
+        self.assertEqual(app.update_progress_percent.value, '2.0 MB')
+        self.assertEqual(app.update_progress_bar.starts, 2)
+
+        app._hide_update_progress()
+        self.assertEqual(app.update_progress_panel.removals, 1)
+        self.assertEqual(app._update_progress_mode, 'determinate')
+
     def test_detect_install_mode_source_installed_and_portable(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

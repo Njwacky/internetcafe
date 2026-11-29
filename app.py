@@ -780,6 +780,40 @@ class CafeDesk(ctk.CTk):
         if notify_status and self._available_update and not self.busy:
             ver=str(self._available_update.get('latest_version') or '').strip()
             self.status.set(f'Update ready: Café Desk v{ver} — click “↑ Update v{ver}” in the top bar to update in-app')
+    def _show_update_progress(self,version):
+        self.update_progress_text.set(f'Downloading Café Desk v{version}…')
+        self.update_progress_percent.set('Connecting…')
+        self.update_progress_panel.grid()
+        self.update_progress_bar.stop()
+        self.update_progress_bar.configure(mode='indeterminate')
+        self.update_progress_bar.start()
+        self._update_progress_mode='indeterminate'
+    def _set_update_progress(self,done_bytes,total_bytes):
+        done=max(0,int(done_bytes or 0))
+        total=max(0,int(total_bytes or 0))
+        if total:
+            if self._update_progress_mode!='determinate':
+                self.update_progress_bar.stop()
+                self.update_progress_bar.configure(mode='determinate')
+                self._update_progress_mode='determinate'
+            fraction=min(1.0,done/total)
+            self.update_progress_bar.set(fraction)
+            self.update_progress_percent.set(f'{int(fraction*100)}%')
+            self.update_progress_text.set(
+                f'Downloading update… {done/1048576:.1f} / {total/1048576:.1f} MB'
+            )
+        else:
+            if self._update_progress_mode!='indeterminate':
+                self.update_progress_bar.stop()
+                self.update_progress_bar.configure(mode='indeterminate')
+                self.update_progress_bar.start()
+                self._update_progress_mode='indeterminate'
+            self.update_progress_percent.set(f'{done/1048576:.1f} MB')
+            self.update_progress_text.set('Downloading update…')
+    def _hide_update_progress(self):
+        self.update_progress_bar.stop()
+        self.update_progress_panel.grid_remove()
+        self._update_progress_mode='determinate'
     def _confirm_ready_for_update_restart(self,latest_version):
         if self.busy:
             messagebox.showinfo('Please wait','Wait for the current task to finish before restarting for the update.',parent=self)
@@ -904,29 +938,32 @@ class CafeDesk(ctk.CTk):
         if not messagebox.askyesno('Update Café Desk In-App',ask_msg,parent=self):
             return
 
+        self._show_update_progress(ver)
         progress_gate={'last':0.0}
         def _progress(done_bytes,total_bytes):
             now_t=time.monotonic()
             if total_bytes and done_bytes<total_bytes and (now_t-progress_gate['last'])<0.15:
                 return
             progress_gate['last']=now_t
-            if total_bytes>0:
-                pct=min(100,int((done_bytes*100)/total_bytes))
-                mb_done=done_bytes/1048576
-                mb_tot=total_bytes/1048576
-                msg=f'Updating Café Desk to v{ver} in-app… {pct}% ({mb_done:.1f} / {mb_tot:.1f} MB)'
-            else:
-                mb_done=done_bytes/1048576
-                msg=f'Updating Café Desk to v{ver} in-app… {mb_done:.1f} MB'
-            self.events.put(('ok',lambda m=msg:self.status.set(m),None,None))
+            self.events.put(('ok',lambda progress:self._set_update_progress(*progress),(done_bytes,total_bytes),None))
 
         def _run_stage():
             return app_updater.prepare_in_app_update(target_res,install_mode=mode,progress_cb=_progress)
         def _done_stage(prepared):
             self._prepared_update=prepared
+            self.update_progress_bar.stop()
+            self.update_progress_bar.configure(mode='determinate')
+            self.update_progress_bar.set(1)
+            self._update_progress_mode='determinate'
+            self.update_progress_percent.set('100%')
+            self.update_progress_text.set('Download verified • preparing restart…')
             self.status.set(f'Owner signature & SHA-256 verified for v{prepared.version} • restarting Café Desk…')
-            self._apply_prepared_update_and_restart(prepared)
-        self.job(f'Updating Café Desk to v{ver} in-app…',_run_stage,_done_stage,timeout=600)
+            if not self._apply_prepared_update_and_restart(prepared):
+                self._hide_update_progress()
+        def _stage_failed(error):
+            self._hide_update_progress()
+            self.status.set(f'Update failed: {error}')
+        self.job(f'Updating Café Desk to v{ver} in-app…',_run_stage,_done_stage,error_cb=_stage_failed,timeout=600)
     def projects_screen(self):
         self.heading(self.body,'Projects & recovery','Save your work to reopen and keep working later.')
         box=card(self.body);box.pack(fill='x',pady=(0,12));label(box,'Save or open a project',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,4))
@@ -1672,7 +1709,19 @@ class CafeDesk(ctk.CTk):
         self.topbar_update_btn=button(bar,'↑ Update now',self.start_in_app_update,fg_color=LIME,hover_color='#A9EB65',text_color='#142018',width=144,height=34)
         ctk.CTkLabel(bar,textvariable=self.clock,text_color='#C4D0E5',font=ctk.CTkFont(family=FONT,size=12,weight='bold')).pack(side='right',padx=(0,20))
         self.container=ctk.CTkFrame(main,fg_color='transparent'); self.container.grid(row=1,column=0,sticky='nsew',padx=28,pady=(0,8))
-        footer=ctk.CTkFrame(main,fg_color='transparent',height=25); footer.grid(row=2,column=0,sticky='ew',padx=30,pady=(0,10)); label(footer,'●',size=10,color='#B9FF70').pack(side='left',padx=(0,5)); ctk.CTkLabel(footer,textvariable=self.status,text_color=MUTED,font=ctk.CTkFont(family=FONT,size=11)).pack(side='left')
+        self.update_progress_panel=ctk.CTkFrame(main,fg_color=WHITE,corner_radius=10,border_width=1,border_color=BORDER)
+        progress_row=ctk.CTkFrame(self.update_progress_panel,fg_color='transparent')
+        progress_row.pack(fill='x',padx=14,pady=(9,4))
+        self.update_progress_text=ctk.StringVar(value='Preparing update…')
+        self.update_progress_percent=ctk.StringVar(value='Starting…')
+        ctk.CTkLabel(progress_row,textvariable=self.update_progress_text,text_color=INK,font=ctk.CTkFont(family=FONT,size=11,weight='bold')).pack(side='left')
+        ctk.CTkLabel(progress_row,textvariable=self.update_progress_percent,text_color=LIME,font=ctk.CTkFont(family=FONT,size=11,weight='bold')).pack(side='right')
+        self.update_progress_bar=ctk.CTkProgressBar(self.update_progress_panel,height=8,corner_radius=4,fg_color=SOFT,progress_color=LIME,mode='determinate')
+        self.update_progress_bar.pack(fill='x',padx=14,pady=(0,10))
+        self.update_progress_panel.grid(row=2,column=0,sticky='ew',padx=30,pady=(0,6))
+        self.update_progress_panel.grid_remove()
+        self._update_progress_mode='determinate'
+        footer=ctk.CTkFrame(main,fg_color='transparent',height=25); footer.grid(row=3,column=0,sticky='ew',padx=30,pady=(0,10)); label(footer,'●',size=10,color='#B9FF70').pack(side='left',padx=(0,5)); ctk.CTkLabel(footer,textvariable=self.status,text_color=MUTED,font=ctk.CTkFont(family=FONT,size=11)).pack(side='left')
     def show(self,name):
         if name in ('Business settings','Price settings','AI settings','Sales reports') and not self.require_staff(): return
         if self.current=='Scan & images' and self.ocr_editor and self.ocr_editor.winfo_exists(): self.ocr_text=self.ocr_editor.get('1.0','end-1c')
@@ -1855,6 +1904,8 @@ class CafeDesk(ctk.CTk):
             if self.busy and self._active_job_id==job_id:
                 self.busy=False; self._active_job_id=None
                 self._recovery_store.invalidate()
+                if description.startswith('Updating Café Desk to v'):
+                    self._hide_update_progress()
                 self.status.set(f'“{description}” took too long and was abandoned • the tool is free again')
         try: self.after(int(max(30,timeout))*1000,_watchdog)
         except tk.TclError: pass
