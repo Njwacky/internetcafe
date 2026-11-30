@@ -34,6 +34,7 @@ import price_list
 import projects
 from recovery_store import RecoveryStore
 import privacy
+import clipboard_paste
 import bluetooth_access
 from sales_ui import show_reports
 from collage_ui import PictureSheet
@@ -426,9 +427,11 @@ class CafeDesk(ctk.CTk):
         sb_url_in.pack(fill='x',padx=20,pady=(0,10))
 
         label(mp_box,'Supabase Public Anon Key (PUBLIC anon key ONLY — NEVER enter service_role key here)',size=11,bold=True,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
-        sb_key_in=entry(mp_box,'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...')
+        sb_key_row=ctk.CTkFrame(mp_box,fg_color='transparent');sb_key_row.pack(fill='x',padx=20,pady=(0,14))
+        sb_key_in=entry(sb_key_row,'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...')
         if mp_cfg.get('supabase_anon_key'): sb_key_in.insert(0,mp_cfg['supabase_anon_key'])
-        sb_key_in.pack(fill='x',padx=20,pady=(0,14))
+        sb_key_in.pack(side='left',fill='x',expand=True,padx=(0,8))
+        button(sb_key_row,'📋 Paste key',lambda:clipboard_paste.paste_into_entry(sb_key_in),secondary=True,width=120).pack(side='left')
 
         def save_mp():
             try:
@@ -2578,7 +2581,9 @@ class CafeDesk(ctk.CTk):
         on_provider_change()
 
         label(box,'API key • hidden from screen; cleared from memory when staff lock (reloaded at unlock if saved below)',size=11,bold=True,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
-        ctk.CTkEntry(box,textvariable=self.key,show='•',height=38,border_color=BORDER,fg_color='#121A29').pack(fill='x',padx=20,pady=(0,12))
+        key_row=ctk.CTkFrame(box,fg_color='transparent');key_row.pack(fill='x',padx=20,pady=(0,12))
+        key_entry=ctk.CTkEntry(key_row,textvariable=self.key,show='•',height=38,border_color=BORDER,fg_color='#121A29');key_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
+        button(key_row,'📋 Paste key',lambda:clipboard_paste.paste_into_entry(key_entry,variable=self.key),secondary=True,width=120).pack(side='left')
 
         label(box,'Model (e.g. gemini-2.5-flash, openai/gpt-oss-120b for Groq, gpt-4o-mini, openrouter/auto, deepseek-chat)',size=11,bold=True,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
         ctk.CTkEntry(box,textvariable=self.model,height=38,border_color=BORDER,fg_color='#121A29').pack(fill='x',padx=20,pady=(0,12))

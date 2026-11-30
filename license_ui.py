@@ -5,6 +5,7 @@ from tkinter import filedialog, messagebox
 from pathlib import Path
 import customtkinter as ctk
 
+import clipboard_paste
 import cloud_sync
 import license_guard
 import services
@@ -172,6 +173,8 @@ class ActivationWindow(ctk.CTk):
         ctk.CTkLabel(head2, text=' 2 ', fg_color=LIME, corner_radius=20, text_color='#142018',
                      font=ctk.CTkFont(family=FONT, size=11, weight='bold')).pack(side='left', padx=(0, 10))
         _lbl(head2, 'Paste the activation key you received', size=13, bold=True).pack(side='left')
+        _btn(head2, '📋 Paste key', lambda: clipboard_paste.paste_into_textbox(self.key_text),
+             secondary=True, width=120, height=32).pack(side='right')
         _lbl(
             step2,
             'Keys start with CDLIC1 and are locked to this Machine ID. Have a .cafelicense file? '
@@ -366,6 +369,9 @@ def open_renewal_modal(parent, on_updated=None):
         except OSError as exc:
             messagebox.showerror('Could not read file', str(exc), parent=dlg)
 
+    _btn(row, '📋 Paste key', lambda: clipboard_paste.paste_into_textbox(txt), secondary=True, width=120).pack(
+        side='left', padx=(0, 8)
+    )
     _btn(row, 'Save & Activate', apply_key, fg_color=LIME, hover_color='#A9EB65', text_color='#142018', width=170).pack(
         side='left', padx=(0, 8)
     )
@@ -455,9 +461,13 @@ def open_addon_modal(
     # Step 2: Enter Paid Add-on Key
     step2 = ctk.CTkFrame(box, fg_color='#131B2A', corner_radius=12, border_width=1, border_color=BORDER)
     step2.pack(fill='x', padx=20, pady=(0, 14))
-    _lbl(step2, 'STEP 2 — PASTE YOUR APPROVED ADD-ON KEY (CDADD1...)', size=10, bold=True, color=LIME).pack(
-        anchor='w', padx=14, pady=(10, 4)
+    step2_head = ctk.CTkFrame(step2, fg_color='transparent')
+    step2_head.pack(fill='x', padx=14, pady=(10, 4))
+    _lbl(step2_head, 'STEP 2 — PASTE YOUR APPROVED ADD-ON KEY (CDADD1...)', size=10, bold=True, color=LIME).pack(
+        side='left'
     )
+    _btn(step2_head, '📋 Paste key', lambda: clipboard_paste.paste_into_textbox(txt), secondary=True,
+         width=120, height=30).pack(side='right')
     txt = ctk.CTkTextbox(
         step2, height=82, corner_radius=8, border_width=1, border_color=BORDER,
         fg_color='#0D1320', text_color=INK, font=ctk.CTkFont(family='Consolas', size=12),
