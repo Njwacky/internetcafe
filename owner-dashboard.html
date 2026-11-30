@@ -2730,8 +2730,19 @@ async function syncGithubRelease() {
     const release_notes = notesEl ? notesEl.value.trim() : "";
     const payload = { action: "sync_github_release", repo: REPO };
     if (release_notes) payload.release_notes = release_notes;
+    // Remember what PCs were already being offered, so a re-sync of the same version is not
+    // mistaken for "sending an update" (root cause of updates that never reached clients).
+    const sameSig = (r) => r && String(r.signature || "").trim();
+    const wasLive = state.releases.find((r) => sameSig(r) && String(r.version) === String((state.gh && state.gh.tag_name || "").replace(/^v/i, "")));
     const res = await callOwnerAdmin(payload);
-    toast(`Signed & synced Café Desk v${res.release.version} (Installer + USB ZIP) for in-app updates.`);
+    const ver = String(res.release.version);
+    if (wasLive && String(wasLive.version) === ver) {
+      toast(`v${ver} was already live — no new version to send. Shops only update when a higher version is published: `
+        + `bump version.py (e.g. to the next number), merge to main, wait for the build, then press Sync.`, "info");
+    } else {
+      toast(`Sent Café Desk v${ver} to all shops. PCs on v0.8.5 or newer show “Update now” when Café Desk next opens (or within 4 hours); `
+        + `older PCs update from About & contact → Check for updates.`);
+    }
     await refreshAll();
   } catch (err) {
     toast(err.message, "err");

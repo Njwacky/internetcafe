@@ -72,6 +72,20 @@ jobs:
         if: github.event_name == 'pull_request'
         run: python .github/check_release_key.py --warn-only
 
+      # Published releases are immutable, so a merge that keeps an already-released
+      # version.py builds fine but ships NOTHING to shops. Say so on the pull request.
+      - name: Warn if this merge will not ship an update (pull requests only)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(python -c "from version import __version__; print(__version__)")
+          if gh release view "v$ver" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "::warning title=No update will ship::v$ver is already released. Merging builds the app but shops will NOT receive it. Bump version.py (e.g. to the next patch number) to send an update."
+          else
+            echo "v$ver is not released yet: merging will publish it, then press Sync in the dashboard."
+          fi
+
   build-windows-usb:
     name: Windows 10/11 USB Portable & Setup.exe
     needs: unit-tests
