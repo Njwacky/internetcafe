@@ -445,7 +445,8 @@ def _sumatra_settings(opts: PrintOptions, indexes: list[int], total: int) -> str
     parts.append({DUPLEX_CHOICES[1]: 'duplexlong', DUPLEX_CHOICES[2]: 'duplexshort'}.get(opts.duplex, 'simplex'))
     parts.append('fit' if opts.fit else 'noscale')
     parts.append(f'paper={opts.paper}')
-    parts.append('collate')
+    # Only options documented for SumatraPDF's -print-settings are used; an unknown word could make
+    # some versions reject the whole setting string.
     return ','.join(parts)
 
 

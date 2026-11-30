@@ -83,6 +83,11 @@ class EngineTests(unittest.TestCase):
         for part in ('monochrome', 'duplexlong', 'fit', 'paper=A4'):
             self.assertIn(part, s.split(','))
         self.assertNotIn('1,2,3', pe._sumatra_settings(opts, [0, 1, 2], 3))
+        # Only options documented by SumatraPDF: unknown words can make it ignore the whole string.
+        documented = {'fit', 'shrink', 'noscale', 'monochrome', 'color', 'duplexlong', 'duplexshort', 'simplex',
+                      'odd', 'even'}
+        for part in s.split(','):
+            self.assertTrue(re.fullmatch(r'\d+(-\d+)?|\d+x|paper=\w+|bin=\w+', part) or part in documented, part)
 
     def test_cups_command_is_an_argument_list(self):
         with tempfile.TemporaryDirectory() as d:
@@ -219,6 +224,99 @@ class InboxTests(unittest.TestCase):
         job = inbox2.add_bytes(docx, 'letter.docx', 'usb')
         self.assertEqual((job.kind, job.pages, job.converted_from), ('pdf', 2, 'docx'))
 
+    def _docx(self):
+        docx = b'PK\x03\x04' + b'\0' * 26 + b'word/document.xml' + b'\0' * 50
+        if pe.sniff_kind(docx[:2048], 'letter.docx') != 'office':
+            self.skipTest('office sniffing needs a real docx')
+        return docx
+
+    def _wait(self, inbox, job_id, status, timeout=5.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            job = inbox.get(job_id)
+            if job is None or job.status == status:
+                return job
+            time.sleep(0.02)
+        self.fail(f'job never reached {status}')
+
+    def test_background_conversion_never_blocks_the_caller(self):
+        import threading
+        docx = self._docx()
+        gate = threading.Event()
+
+        def slow_convert(src, out):
+            self.assertTrue(Path(src).name.endswith('.docx'))      # LibreOffice needs the real extension
+            gate.wait(5)
+            Path(out).mkdir(parents=True, exist_ok=True)
+            target = Path(out) / 'source.pdf'
+            target.write_bytes(make_pdf(4))
+            return target
+        inbox = print_inbox.PrintInbox(converter=slow_convert, background_convert=True)
+        self.addCleanup(inbox.close)
+        changes = []
+        inbox.subscribe(lambda: changes.append(1))
+        started = time.time()
+        job = inbox.add_bytes(docx, 'letter.docx', 'phone')
+        self.assertLess(time.time() - started, 1.0)                # returned before conversion finished
+        self.assertEqual((job.status, job.kind, job.pages, job.printable), ('converting', 'office', 0, False))
+        self.assertEqual(inbox.count_waiting(), 1)
+        gate.set()
+        done = self._wait(inbox, job.id, 'waiting')
+        self.assertEqual((done.kind, done.pages, done.converted_from, done.printable), ('pdf', 4, 'docx', True))
+        self.assertGreaterEqual(len(changes), 2)
+
+    def test_background_conversion_failure_is_shown_not_printable(self):
+        docx = self._docx()
+
+        def broken(src, out):
+            raise pe.PrintError('LibreOffice could not open this document.')
+        inbox = print_inbox.PrintInbox(converter=broken, background_convert=True)
+        self.addCleanup(inbox.close)
+        job = inbox.add_bytes(docx, 'letter.docx', 'usb')
+        failed = self._wait(inbox, job.id, 'failed')
+        self.assertIn('could not open', failed.error)
+        self.assertFalse(failed.printable)
+
+    def test_removed_while_converting_leaves_no_file(self):
+        import threading
+        docx = self._docx()
+        gate = threading.Event()
+        started = threading.Event()
+        finished = threading.Event()
+
+        def convert(src, out):
+            started.set()
+            gate.wait(5)
+            Path(out).mkdir(parents=True, exist_ok=True)      # what LibreOffice does with --outdir
+            target = Path(out) / 'source.pdf'
+            target.write_bytes(make_pdf(1))
+            finished.set()
+            return target
+        inbox = print_inbox.PrintInbox(converter=convert, background_convert=True)
+        self.addCleanup(inbox.close)
+        job = inbox.add_bytes(docx, 'cv.docx', 'phone')
+        folder = inbox.root / job.id
+        self.assertTrue(started.wait(5))                           # LibreOffice is mid-conversion
+        self.assertTrue(inbox.remove(job.id))
+        gate.set()
+        self.assertTrue(finished.wait(5))
+        end = time.time() + 5
+        while folder.exists() and time.time() < end:
+            time.sleep(0.02)
+        self.assertFalse(folder.exists())
+        self.assertIsNone(inbox.get(job.id))
+
+    def test_stored_extension_follows_content_not_customer(self):
+        job = self.inbox.add_bytes(make_png(), 'photo.exe', 'phone')
+        self.assertEqual(job.path.suffix, '.img')
+        job2 = self.inbox.add_bytes(make_pdf(1), 'doc.pdf.lnk', 'phone')
+        self.assertEqual(job2.path.suffix, '.pdf')
+        job3 = self.inbox.add_bytes(make_png(), 'photo.PNG', 'phone')
+        self.assertEqual(job3.path.suffix, '.png')
+        self.assertTrue(job3.printable)
+        self.inbox.mark(job3.id, 'printing')
+        self.assertFalse(self.inbox.get(job3.id).printable)        # no double print while spooling
+
     def test_retention_purge_and_close(self):
         job = self.inbox.add_bytes(make_png(), 'a.png', 'phone')
         self.assertEqual(self.inbox.purge_expired(now=job.created + 60), 0)
@@ -291,6 +389,50 @@ class PhoneServerTests(unittest.TestCase):
         self.assertEqual((jobs[0].code, jobs[0].source, jobs[0].customer, jobs[0].status),
                          (code, 'phone', 'Sipho', 'waiting'))
         self.assertEqual(jobs[0].requested['copies'], 2)
+
+    def test_upload_page_has_progress_and_iphone_safe_accept(self):
+        token = self.server.tokens.current()
+        with urllib.request.urlopen(f'http://127.0.0.1:{self.port}/u/{token}', timeout=10) as r:
+            body = r.read().decode()
+            csp = r.headers['Content-Security-Policy']
+        accept = re.search(r'accept="([^"]*)"', body).group(1)
+        self.assertNotIn('image/*', accept)        # image/* makes iPhone send untouched HEIC photos
+        self.assertIn('image/jpeg', accept)
+        self.assertIn('.pdf', accept)
+        self.assertIn('id="fill"', body)
+        self.assertIn(str(print_inbox.MAX_FILE_BYTES), body)
+        self.assertIn("connect-src 'self'", csp)
+        self.assertNotIn('unsafe-eval', csp)
+
+    def test_busy_counter_returns_503_and_closes_connection(self):
+        import http.client
+        for _ in range(phone_upload.MAX_PARALLEL_UPLOADS):
+            self.assertTrue(self.server.upload_slots.acquire(blocking=False))
+        try:
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+            body = b'x' * 1000
+            conn.request('POST', f'/upload/{self.server.tokens.current()}', body=body,
+                         headers={'Content-Type': 'multipart/form-data; boundary=zz'})
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 503)
+            self.assertIn('busy', resp.read().decode())
+            self.assertEqual((resp.getheader('Connection') or '').lower(), 'close')
+            conn.close()
+        finally:
+            for _ in range(phone_upload.MAX_PARALLEL_UPLOADS):
+                self.server.upload_slots.release()
+        self.assertEqual(self.inbox.jobs(), [])
+        with self.post(self.server.tokens.current(), [('cv.pdf', make_pdf(1))]) as r:   # slots are free again
+            self.assertEqual(r.status, 200)
+
+    def test_preferred_network_goes_first_in_qr(self):
+        with mock.patch('phone_upload.local_ipv4_addresses', return_value=['10.0.0.5', '192.168.137.1']):
+            self.server._addr_cache = (0.0, [])
+            self.assertTrue(self.server.urls()[0].startswith('http://10.0.0.5:'))
+            self.server.preferred_ip = '192.168.137.1'
+            self.assertTrue(self.server.urls()[0].startswith('http://192.168.137.1:'))
+            self.server.preferred_ip = '1.2.3.4'                # gone adapter: ignored, never crashes
+            self.assertTrue(self.server.urls()[0].startswith('http://10.0.0.5:'))
 
     def test_upload_rejected_with_expired_token(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -385,6 +527,22 @@ class UsbTests(unittest.TestCase):
             job = inbox.add_path(src, 'usb')
             inbox.complete(job.id)
             self.assertEqual(src.read_bytes(), data)
+
+    def test_scan_keeps_newest_files_when_capped(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(12):
+                f = Path(d) / f'old{i:02d}.pdf'
+                f.write_bytes(b'%PDF-1.4')
+                os.utime(f, (1_000_000 + i, 1_000_000 + i))
+            newest = Path(d) / 'zz_folder' / 'today_cv.pdf'
+            newest.parent.mkdir()
+            newest.write_bytes(b'%PDF-1.4')
+            files, truncated = usb_drives.scan_printable(d, max_files=5)
+        self.assertTrue(truncated)
+        self.assertEqual(len(files), 5)
+        self.assertEqual(files[0].name, 'today_cv.pdf')
+        self.assertEqual([f.name for f in files[1:]], ['old11.pdf', 'old10.pdf', 'old09.pdf', 'old08.pdf'])
 
     def test_file_type_labels(self):
         self.assertEqual(usb_drives.file_type('CV.PDF'), ('PDF', 'PDF document', 'pdf'))
@@ -508,6 +666,103 @@ class SettingsAndWiringTests(unittest.TestCase):
         # Telemetry stays at the 17 tracked tools; the Print station is not reported.
         import cloud_sync
         self.assertNotIn('Print station', cloud_sync.ALLOWED_TELEMETRY_SCREENS)
+
+    def _import_print_ui(self):
+        """Import print_ui with tkinter/customtkinter stubbed (tkinter is not available on CI)."""
+        fake_tk = types.ModuleType('tkinter')
+        fake_tk.TclError = RuntimeError
+        fake_tk.filedialog = types.ModuleType('tkinter.filedialog')
+        fake_tk.messagebox = types.ModuleType('tkinter.messagebox')
+        mods = {'tkinter': fake_tk, 'tkinter.filedialog': fake_tk.filedialog,
+                'tkinter.messagebox': fake_tk.messagebox, 'customtkinter': types.ModuleType('customtkinter')}
+        with mock.patch.dict(sys.modules, mods):
+            sys.modules.pop('print_ui', None)
+            import print_ui
+            sys.modules.pop('print_ui', None)
+        return print_ui
+
+    def _bare_station(self, print_ui):
+        import queue
+        st = object.__new__(print_ui.PrintStation)
+        st.inbox = print_inbox.PrintInbox()
+        self.addCleanup(st.inbox.close)
+        st._closed = False
+        st._print_queue = queue.Queue()
+        st.app = types.SimpleNamespace(events=queue.Queue())
+        return st
+
+    def _pump(self, app, timeout=5.0):
+        kind, callback, result = app.events.get(timeout=timeout)[:3]
+        self.assertEqual(kind, 'ok')
+        callback(result)
+
+    def test_print_worker_runs_off_the_ui_thread_and_reports_back(self):
+        import threading
+        print_ui = self._import_print_ui()
+        st = self._bare_station(print_ui)
+        job = st.inbox.add_bytes(make_pdf(2), 'cv.pdf', 'phone')
+        seen = {}
+
+        def fake_print(path, kind, pages, options, job_name=''):
+            seen['thread'] = threading.current_thread().name
+            seen['status'] = st.inbox.get(job.id).status
+            return {'printed_pages': pages}
+        with mock.patch.object(print_ui.print_engine, 'print_file', fake_print):
+            worker = threading.Thread(target=st._print_loop, daemon=True)
+            worker.start()
+            results = []
+            st.submit_print(job, object(), lambda r, e: results.append((r, e)))
+            self.assertTrue(st.busy_printing())
+            self.assertFalse(st.inbox.get(job.id).printable)       # Print button gone: no double print
+            self._pump(st.app)
+            st._print_queue.put(None)
+            worker.join(5)
+        self.assertEqual(results, [({'printed_pages': 2}, '')])
+        self.assertEqual(seen['status'], 'printing')
+        self.assertNotEqual(seen['thread'], threading.main_thread().name)
+
+    def test_print_worker_failure_keeps_job_for_retry(self):
+        import threading
+        print_ui = self._import_print_ui()
+        st = self._bare_station(print_ui)
+        job = st.inbox.add_bytes(make_pdf(1), 'cv.pdf', 'usb')
+
+        def broken(*a, **k):
+            raise RuntimeError('spooler stopped')
+        with mock.patch.object(print_ui.print_engine, 'print_file', broken):
+            worker = threading.Thread(target=st._print_loop, daemon=True)
+            worker.start()
+            results = []
+            st.submit_print(job, object(), lambda r, e: results.append((r, e)))
+            self._pump(st.app)
+            st._print_queue.put(None)
+            worker.join(5)
+        self.assertIsNone(results[0][0])
+        self.assertIn('spooler stopped', results[0][1])
+        kept = st.inbox.get(job.id)
+        self.assertEqual(kept.status, 'failed')
+        self.assertTrue(kept.printable and kept.path.exists())
+
+    def test_print_ui_wiring_never_blocks_the_desk(self):
+        src = (REPO / 'print_ui.py').read_text(encoding='utf-8')
+        self.assertIn('background_convert=True', src)
+        tree = ast.parse(src)
+        funcs = {n.name: ast.get_source_segment(src, n) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+        # USB detection is polled by a background thread, never inside the Tk timer.
+        self.assertNotIn('list_removable_drives', funcs['_tick'])
+        self.assertIn('list_removable_drives', funcs['_usb_loop'])
+        # Printing goes through the station worker, not app.job (which locks every other tool).
+        self.assertNotIn('app.job', funcs['do_print'])
+        self.assertIn('submit_print', funcs['do_print'])
+        # Jobs that are converting or already printing never get a Print button / dialog.
+        self.assertIn('job.printable', funcs['_queue_row'])
+        self.assertIn('not job.printable', funcs['open_print_dialog'])
+        # The firewall rule only opens the phone ports to the local network.
+        fw = funcs['_allow_firewall']
+        self.assertIn('remoteip=localsubnet', fw)
+        self.assertIn('dir=in', fw)
+        app_src = (REPO / 'app.py').read_text(encoding='utf-8')
+        self.assertIn('station.busy_printing()', app_src)
 
     def test_add_receipt_line_appends_unrecorded_line(self):
         tree = ast.parse((REPO / 'app.py').read_text(encoding='utf-8'))

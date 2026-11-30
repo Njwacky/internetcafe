@@ -34,6 +34,7 @@ import price_list
 import projects
 from recovery_store import RecoveryStore
 import privacy
+import clipboard_paste
 import bluetooth_access
 from sales_ui import show_reports
 from collage_ui import PictureSheet
@@ -263,6 +264,8 @@ class CafeDesk(ctk.CTk):
             self._close_confirmed_busy=True
             if not messagebox.askyesno('Task still running','A document is still being processed. Closing now abandons that task.\n\nClose Café Desk anyway?',parent=self):
                 self._close_confirmed_busy=False; return
+        station=getattr(self,'print_station',None)
+        if not force and station is not None and station.busy_printing() and not messagebox.askyesno('Still printing','A customer print is still being sent to the printer. Closing now can cut the print short and deletes the file.\n\nClose Café Desk anyway?',parent=self):return
         if not force and saved_services.unprotected_sales(self.receipt_items) and not messagebox.askyesno('Saved sales are not protected','Some saved work has neither a sales record nor a durable retry copy. Closing now can lose those earnings. Retry Record sale from Receipts first. Close anyway?',parent=self):return
         if not force and self.has_unsaved_work() and not messagebox.askyesno('Close Café Desk?','Current workspace data (drafts, scans, OCR text/images, PDF queues, cards, forms or sheets) will be closed. Save any work you need first. If recovery is enabled, the latest copy may not include recent changes. Close anyway?',parent=self): return
         self._recovery_store.invalidate()
@@ -426,9 +429,11 @@ class CafeDesk(ctk.CTk):
         sb_url_in.pack(fill='x',padx=20,pady=(0,10))
 
         label(mp_box,'Supabase Public Anon Key (PUBLIC anon key ONLY — NEVER enter service_role key here)',size=11,bold=True,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
-        sb_key_in=entry(mp_box,'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...')
+        sb_key_row=ctk.CTkFrame(mp_box,fg_color='transparent');sb_key_row.pack(fill='x',padx=20,pady=(0,14))
+        sb_key_in=entry(sb_key_row,'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...')
         if mp_cfg.get('supabase_anon_key'): sb_key_in.insert(0,mp_cfg['supabase_anon_key'])
-        sb_key_in.pack(fill='x',padx=20,pady=(0,14))
+        sb_key_in.pack(side='left',fill='x',expand=True,padx=(0,8))
+        button(sb_key_row,'📋 Paste key',lambda:clipboard_paste.paste_into_entry(sb_key_in),secondary=True,width=120).pack(side='left')
 
         def save_mp():
             try:
@@ -1096,7 +1101,7 @@ class CafeDesk(ctk.CTk):
             'Home':'Use the menu to choose a tool. Open Help & privacy for a step-by-step guide.',
             'Projects & recovery':'Save a career or picture-sheet project with its photos, or open a saved project. Recovery is optional and stores unencrypted copies locally.',
             'Help & privacy':'Read the quick steps below, use the direct link to download Tesseract OCR, or delete a selected customer file (staff).',
-            'About & contact':'View Café Desk version details, developer contact email, and GitHub links — click to open or copy.',
+            'About & contact':'View Café Desk version details, WhatsApp and email contacts — click to open or copy.',
             'Price list':'Search the read-only price list. Staff add prices and units in PIN-protected Price settings.',
             'PDF tools':'Add PDFs, arrange them, then merge and save. Extract or split pages, or unlock password-protected PDFs (paid Machine-ID add-on with admin approval).',
             'Print station':'Start phone printing and show the QR code: customers scan it, send files and get a 4-digit pickup code. Plug in a USB drive to list its PDFs, pictures and Office files. Jobs wait in the queue until you press Print; the per-page price is added to Receipts and the file is deleted after printing.',
@@ -1181,7 +1186,7 @@ class CafeDesk(ctk.CTk):
             except Exception:messagebox.showinfo('Local data folder',f'App configuration & recovery folder:\n{folder}',parent=self)
         button(hbtns,'Staff: open local data folder',open_data_folder,ghost=True).pack(side='left')
     def about_screen(self):
-        self.heading(self.body,'About & contact','Information about Café Desk, developer contacts, and GitHub repository.')
+        self.heading(self.body,'About & contact','Information about Café Desk, licence details and developer contacts.')
         hero=card(self.body);hero.pack(fill='x',pady=(0,12))
         top=ctk.CTkFrame(hero,fg_color='transparent');top.pack(fill='x',padx=20,pady=(18,10))
         ctk.CTkLabel(top,text='',image=self.icon_images[self.business_icon]).pack(side='left',padx=(0,14))
@@ -1372,7 +1377,7 @@ class CafeDesk(ctk.CTk):
             dlg.geometry('660x430'); dlg.configure(fg_color=BG); dlg.transient(self); dlg.grab_set()
             wrap=card(dlg); wrap.pack(fill='both',expand=True,padx=20,pady=18)
             label(wrap,f'This Computer\'s Machine ID:  {mid_val}',size=15,bold=True,color=LIME).pack(anchor='w',padx=18,pady=(16,4))
-            label(wrap,f'Saved locally per-PC inside: {lic_path.parent}\n(Never stored inside the GitHub repo — kept private on this computer)',size=11,color=MUTED,justify='left').pack(anchor='w',padx=18,pady=(0,10))
+            label(wrap,f'Saved locally per-PC inside: {lic_path.parent}\n(Kept private on this computer — never uploaded)',size=11,color=MUTED,justify='left').pack(anchor='w',padx=18,pady=(0,10))
 
             label(wrap,'1-Year Computer Key (CDLIC1 • license.json)',size=11,bold=True,color=INK).pack(anchor='w',padx=18,pady=(2,3))
             b_tok=lic_status.get('token') or 'No active CDLIC1 key saved on this PC.'
@@ -1416,7 +1421,7 @@ class CafeDesk(ctk.CTk):
         label(arow,a_txt,size=12,bold=True,color=a_col).pack(side='left',fill='x',expand=True,anchor='w')
         button(arow,'Enter / Renew PDF Unlock Key',lambda:license_ui.open_addon_modal(self,on_updated=lambda _info:self.show('About & contact')),secondary=bool(addon_info.get('valid')),fg_color=SOFT if addon_info.get('valid') else LIME,hover_color='#40506D' if addon_info.get('valid') else '#A9EB65',text_color='#E1E8F6' if addon_info.get('valid') else '#142018').pack(side='right')
         label(contact_box,'Developer & support contacts',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,4))
-        label(contact_box,'Have feedback, feature ideas, or need help setting up Café Desk? Reach out directly or visit GitHub.',size=12,color=MUTED,wraplength=740,justify='left').pack(anchor='w',padx=20,pady=(0,14))
+        label(contact_box,'Have feedback, feature ideas, or need help setting up Café Desk? Reach out on WhatsApp or email.',size=12,color=MUTED,wraplength=740,justify='left').pack(anchor='w',padx=20,pady=(0,14))
 
         # WhatsApp row
         wa_card=ctk.CTkFrame(contact_box,fg_color='#141C2B',corner_radius=12,border_width=1,border_color=BORDER);wa_card.pack(fill='x',padx=20,pady=(0,10))
@@ -1427,28 +1432,12 @@ class CafeDesk(ctk.CTk):
         button(wrow,'Copy number',lambda:copy_val('0722279505','WhatsApp number'),ghost=True).pack(side='left')
 
         # Email row
-        email_card=ctk.CTkFrame(contact_box,fg_color='#141C2B',corner_radius=12,border_width=1,border_color=BORDER);email_card.pack(fill='x',padx=20,pady=(0,10))
+        email_card=ctk.CTkFrame(contact_box,fg_color='#141C2B',corner_radius=12,border_width=1,border_color=BORDER);email_card.pack(fill='x',padx=20,pady=(0,18))
         label(email_card,'EMAIL',size=10,bold=True,color=LIME).pack(anchor='w',padx=16,pady=(12,2))
         erow=ctk.CTkFrame(email_card,fg_color='transparent');erow.pack(fill='x',padx=16,pady=(0,12))
         e_entry=entry(erow);e_entry.insert(0,services.DEVELOPER_EMAIL);e_entry.configure(state='readonly');e_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
         button(erow,'Send email',lambda:open_link('mailto:'+services.DEVELOPER_EMAIL,'email app'),fg_color=LIME,hover_color='#A9EB65',text_color='#142018').pack(side='left',padx=(0,BTN_PADX))
         button(erow,'Copy email',lambda:copy_val(services.DEVELOPER_EMAIL,'Email address'),ghost=True).pack(side='left')
-
-        # GitHub profile row
-        gh_card=ctk.CTkFrame(contact_box,fg_color='#141C2B',corner_radius=12,border_width=1,border_color=BORDER);gh_card.pack(fill='x',padx=20,pady=(0,10))
-        label(gh_card,'GITHUB PROFILE (@Njwacky)',size=10,bold=True,color=LIME).pack(anchor='w',padx=16,pady=(12,2))
-        grow=ctk.CTkFrame(gh_card,fg_color='transparent');grow.pack(fill='x',padx=16,pady=(0,12))
-        g_entry=entry(grow);g_entry.insert(0,services.DEVELOPER_GITHUB_URL);g_entry.configure(state='readonly');g_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
-        button(grow,'↗ Open GitHub',lambda:open_link(services.DEVELOPER_GITHUB_URL,'GitHub profile')).pack(side='left',padx=(0,BTN_PADX))
-        button(grow,'Copy link',lambda:copy_val(services.DEVELOPER_GITHUB_URL,'GitHub profile URL'),ghost=True).pack(side='left')
-
-        # Project repository row
-        repo_card=ctk.CTkFrame(contact_box,fg_color='#141C2B',corner_radius=12,border_width=1,border_color=BORDER);repo_card.pack(fill='x',padx=20,pady=(0,18))
-        label(repo_card,'PROJECT REPOSITORY & UPDATES',size=10,bold=True,color=LIME).pack(anchor='w',padx=16,pady=(12,2))
-        rrow=ctk.CTkFrame(repo_card,fg_color='transparent');rrow.pack(fill='x',padx=16,pady=(0,12))
-        r_entry=entry(rrow);r_entry.insert(0,services.DEVELOPER_REPO_URL);r_entry.configure(state='readonly');r_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
-        button(rrow,'↗ Open repo',lambda:open_link(services.DEVELOPER_REPO_URL,'GitHub repository')).pack(side='left',padx=(0,BTN_PADX))
-        button(rrow,'Copy link',lambda:copy_val(services.DEVELOPER_REPO_URL,'Repository URL'),ghost=True).pack(side='left')
 
         priv_box=card(self.body);priv_box.pack(fill='x',pady=(0,12))
         label(priv_box,'Local-first & privacy summary',size=15,bold=True).pack(anchor='w',padx=20,pady=(16,4))
@@ -2594,7 +2583,9 @@ class CafeDesk(ctk.CTk):
         on_provider_change()
 
         label(box,'API key • hidden from screen; cleared from memory when staff lock (reloaded at unlock if saved below)',size=11,bold=True,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
-        ctk.CTkEntry(box,textvariable=self.key,show='•',height=38,border_color=BORDER,fg_color='#121A29').pack(fill='x',padx=20,pady=(0,12))
+        key_row=ctk.CTkFrame(box,fg_color='transparent');key_row.pack(fill='x',padx=20,pady=(0,12))
+        key_entry=ctk.CTkEntry(key_row,textvariable=self.key,show='•',height=38,border_color=BORDER,fg_color='#121A29');key_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
+        button(key_row,'📋 Paste key',lambda:clipboard_paste.paste_into_entry(key_entry,variable=self.key),secondary=True,width=120).pack(side='left')
 
         label(box,'Model (e.g. gemini-2.5-flash, openai/gpt-oss-120b for Groq, gpt-4o-mini, openrouter/auto, deepseek-chat)',size=11,bold=True,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
         ctk.CTkEntry(box,textvariable=self.model,height=38,border_color=BORDER,fg_color='#121A29').pack(fill='x',padx=20,pady=(0,12))

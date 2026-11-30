@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import heapq
 import os
 import string
 import subprocess
@@ -22,6 +23,7 @@ import print_engine
 
 MAX_SCAN_DEPTH = 4
 MAX_SCAN_FILES = 400
+MAX_SCAN_ENTRIES = 50_000        # hard stop for huge drives; the time limit usually comes first
 MAX_SCAN_SECONDS = 6.0
 SKIP_DIRS = {'$recycle.bin', 'system volume information', 'recycler', '.trashes', '.spotlight-v100',
              '.fseventsd', 'windows', 'program files', 'program files (x86)', 'node_modules', '.git'}
@@ -107,9 +109,15 @@ def list_removable_drives() -> list[Drive]:
 
 def scan_printable(root, max_depth=MAX_SCAN_DEPTH, max_files=MAX_SCAN_FILES,
                    time_limit=MAX_SCAN_SECONDS) -> tuple[list[FoundFile], bool]:
-    """Walk a drive for printable files. Returns (files newest-first, truncated?)."""
+    """Walk a drive for printable files. Returns (files newest-first, truncated?).
+
+    When there are more than ``max_files`` printable files, the NEWEST ones are kept (a min-heap
+    on modified time), not the first ones the walk happened to reach — the customer's file is
+    almost always the one saved most recently.
+    """
     root_path = Path(root)
-    found: list[FoundFile] = []
+    heap: list[tuple[float, int, FoundFile]] = []
+    seen = 0
     truncated = False
     deadline = time.monotonic() + time_limit
     stack = [(root_path, 0)]
@@ -123,6 +131,11 @@ def scan_printable(root, max_depth=MAX_SCAN_DEPTH, max_files=MAX_SCAN_FILES,
         except OSError:
             continue
         for e in entries:
+            seen += 1
+            if seen > MAX_SCAN_ENTRIES:
+                truncated = True
+                stack.clear()
+                break
             name = e.name
             if name.startswith('.') or name.startswith('~$'):
                 continue
@@ -141,14 +154,15 @@ def scan_printable(root, max_depth=MAX_SCAN_DEPTH, max_files=MAX_SCAN_FILES,
                 if sys.platform == 'win32' and getattr(st, 'st_file_attributes', 0) & 0x6:   # hidden | system
                     continue
                 rel = os.path.relpath(os.path.dirname(e.path), root_path)
-                found.append(FoundFile(e.path, name, '' if rel == '.' else rel, st.st_size, st.st_mtime))
-                if len(found) >= max_files:
+                item = (st.st_mtime, seen, FoundFile(e.path, name, '' if rel == '.' else rel, st.st_size, st.st_mtime))
+                if len(heap) < max_files:
+                    heapq.heappush(heap, item)
+                else:
                     truncated = True
-                    stack.clear()
-                    break
+                    heapq.heappushpop(heap, item)      # drops the oldest
             except OSError:
                 continue
-    found.sort(key=lambda f: f.modified, reverse=True)
+    found = [f for _, _, f in sorted(heap, key=lambda t: t[0], reverse=True)]
     return found, truncated
 
 

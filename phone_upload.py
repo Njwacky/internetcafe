@@ -35,12 +35,13 @@ from print_inbox import InboxError
 
 DEFAULT_PORT = 8765
 TOKEN_ROTATE_SECONDS = 120
-TOKEN_TTL_SECONDS = 20 * 60
+TOKEN_TTL_SECONDS = 60 * 60     # long enough for a customer to find files; old QR photos still expire
 MAX_UPLOAD_BYTES = 60 * 1024 * 1024
 MAX_FILES_PER_UPLOAD = 10
 RATE_WINDOW_SECONDS = 10 * 60
 RATE_MAX_UPLOADS = 12
 REQUEST_TIMEOUT = 90
+MAX_PARALLEL_UPLOADS = 3        # each upload is held in memory while parsed; bounds RAM on the counter PC
 
 
 # --------------------------------------------------------------------------- QR code
@@ -193,7 +194,7 @@ main{max-width:520px;margin:0 auto;padding:22px 18px 40px}h1{font-size:22px;marg
 label{display:block;font-weight:700;font-size:14px;margin:14px 0 6px}input,select{width:100%;font-size:16px;padding:12px;border-radius:10px;border:1px solid #33425F;background:#0E1626;color:#EAF0FA}
 input[type=file]{padding:14px;background:#0E1626}button{width:100%;margin-top:20px;font-size:18px;font-weight:800;padding:15px;border:0;border-radius:12px;background:#9BE15D;color:#10200C}
 .row{display:flex;gap:10px}.row>div{flex:1}.small{font-size:13px;color:#8EA0BE}.code{font-size:64px;font-weight:900;letter-spacing:10px;color:#B9FF70;text-align:center;margin:6px 0}
-.ok{color:#B9FF70}.bad{color:#FFB3A8}ul{padding-left:20px}li{margin:6px 0}.brand{font-size:12px;letter-spacing:2px;color:#8EA0BE;font-weight:800}
+.ok{color:#B9FF70}.bad{color:#FFB3A8}.bar{height:10px;background:#0E1626;border-radius:6px;margin-top:12px;overflow:hidden}.fill{height:100%;width:0;background:#9BE15D;transition:width .2s}a.back{display:inline-block;margin-top:10px;color:#9BE15D;font-weight:700}ul{padding-left:20px}li{margin:6px 0}.brand{font-size:12px;letter-spacing:2px;color:#8EA0BE;font-weight:800}
 """
 
 
@@ -204,14 +205,50 @@ def _page(title: str, body: str) -> bytes:
     return doc.encode('utf-8')
 
 
+_UPLOAD_JS = """
+(function(){
+  var f=document.getElementById('form'), go=document.getElementById('go'), err=document.getElementById('err'),
+      bar=document.getElementById('bar'), fill=document.getElementById('fill'), files=document.getElementById('files');
+  var MAXF=%(maxf)d, MAXB=%(maxb)d, MAXT=%(maxt)d;
+  function fail(msg){err.textContent=msg;err.style.display='block';go.disabled=false;go.textContent='Send to the counter';
+    bar.style.display='none';window.scrollTo(0,0);}
+  f.addEventListener('submit',function(e){
+    if(!window.XMLHttpRequest||!window.FormData){return;}           /* very old browser: plain form post */
+    e.preventDefault(); err.style.display='none';
+    var list=files.files||[], total=0;
+    if(!list.length){return fail('Choose at least one file.');}
+    if(list.length>MAXF){return fail('Choose up to '+MAXF+' files at a time.');}
+    for(var i=0;i<list.length;i++){total+=list[i].size;
+      if(list[i].size>MAXB){return fail('"'+list[i].name+'" is larger than '+Math.round(MAXB/1048576)+' MB.');}}
+    if(total>MAXT){return fail('These files are too large together. Send fewer at a time.');}
+    var x=new XMLHttpRequest(); x.open('POST',f.action,true);
+    x.upload.onprogress=function(ev){if(ev.lengthComputable){var p=Math.round(ev.loaded*100/ev.total);
+      fill.style.width=p+'%%';go.textContent=p<100?('Uploading… '+p+'%%'):'Checking your files…';}};
+    x.onload=function(){
+      if(x.status===200){document.open();document.write(x.responseText);document.close();return;}
+      var msg='Upload failed. Please try again.';
+      try{var d=new DOMParser().parseFromString(x.responseText,'text/html');var p=d.querySelector('.card p');
+        if(p){msg=p.textContent;}}catch(_){}
+      fail(msg);};
+    x.onerror=function(){fail('The connection to the counter was lost. Check you are on the shop Wi-Fi and try again.');};
+    go.disabled=true; go.textContent='Uploading…'; bar.style.display='block'; fill.style.width='0%%';
+    x.send(new FormData(f));
+  });
+})();
+"""
+
+
 def upload_page(business: str, token: str, accept: str) -> bytes:
     b = html.escape(business or 'Café Desk')
     duplex = ''.join(f'<option value="{i}">{html.escape(d)}</option>' for i, d in enumerate(print_engine.DUPLEX_CHOICES))
+    import print_inbox
+    js = _UPLOAD_JS % {'maxf': MAX_FILES_PER_UPLOAD, 'maxb': print_inbox.MAX_FILE_BYTES, 'maxt': MAX_UPLOAD_BYTES - 64 * 1024}
     body = f"""
 <div class="brand">{b.upper()} • PRINT FROM YOUR PHONE</div>
 <h1>Send files to print</h1>
 <p>Choose your PDF, photos or Word documents. Nothing prints until you pay at the counter.</p>
-<form class="card" method="post" action="/upload/{html.escape(token)}" enctype="multipart/form-data" onsubmit="var b=document.getElementById('go');b.disabled=true;b.textContent='Uploading… please wait';">
+<div id="err" class="card bad" style="display:none" role="alert"></div>
+<form id="form" class="card" method="post" action="/upload/{html.escape(token)}" enctype="multipart/form-data">
 <label for="files">Files (up to {MAX_FILES_PER_UPLOAD})</label>
 <input id="files" name="files" type="file" multiple required accept="{html.escape(accept)}">
 <div class="row"><div><label for="copies">Copies</label><input id="copies" name="copies" type="number" min="1" max="{print_engine.MAX_COPIES}" value="1" inputmode="numeric"></div>
@@ -220,19 +257,22 @@ def upload_page(business: str, token: str, accept: str) -> bytes:
 <label for="pages">Pages (optional)</label><input id="pages" name="pages" placeholder="All pages, or e.g. 1-3, 5" maxlength="60">
 <label for="customer">Your name (optional)</label><input id="customer" name="customer" maxlength="40" autocomplete="given-name">
 <button id="go" type="submit">Send to the counter</button>
-<p class="small">Files are kept only until they are printed and are deleted automatically within a few hours.
-If an iPhone photo fails, choose Settings → Camera → Formats → Most Compatible.</p>
-</form>"""
+<div id="bar" class="bar" style="display:none"><div id="fill" class="fill"></div></div>
+<p class="small">Files are kept only until they are printed and are deleted automatically within a few hours.</p>
+</form>
+<script>{js}</script>"""
     return _page('Send files to print', body)
 
 
 def message_page(title: str, text: str, ok: bool = False) -> bytes:
     cls = 'ok' if ok else 'bad'
-    return _page(title, f'<h1 class="{cls}">{html.escape(title)}</h1><div class="card"><p>{html.escape(text)}</p></div>')
+    back = '' if ok else '<a class="back" href="javascript:history.back()">← Go back</a>'
+    return _page(title, f'<h1 class="{cls}">{html.escape(title)}</h1><div class="card"><p>{html.escape(text)}</p>{back}</div>')
 
 
 def result_page(business: str, code: str, accepted: list, rejected: list, estimate: str = '') -> bytes:
-    rows = ''.join(f'<li class="ok">{html.escape(n)} — {p} page(s)</li>' for n, p in accepted)
+    rows = ''.join(f'<li class="ok">{html.escape(n)} — ' + (f'{p} page(s)' if p else 'pages counted at the counter')
+                   + '</li>' for n, p in accepted)
     bad = ''.join(f'<li class="bad">{html.escape(msg)}</li>' for msg in rejected)
     est = f'<p>Estimated price: <b>{html.escape(estimate)}</b> (confirmed at the counter).</p>' if estimate else ''
     body = f"""
@@ -258,9 +298,12 @@ class PhoneUploadServer:
         self.currency = currency
         self.tokens = TokenRing()
         self.limiter = RateLimiter()
+        self.upload_slots = threading.BoundedSemaphore(MAX_PARALLEL_UPLOADS)
         self._httpd = None
         self._thread = None
         self.last_error = ''
+        self.preferred_ip = ''          # staff-chosen network for the QR code (several adapters / hotspot)
+        self._addr_cache = (0.0, [])
 
     @property
     def running(self) -> bool:
@@ -295,14 +338,24 @@ class PhoneUploadServer:
                 httpd.server_close()
         self._thread = None
 
+    def addresses(self, max_age=30.0) -> list[str]:
+        """LAN IPs, cached (host-name lookups can be slow) with the staff-chosen one first."""
+        stamp, ips = self._addr_cache
+        if not stamp or time.monotonic() - stamp > max_age:
+            ips = local_ipv4_addresses()
+            self._addr_cache = (time.monotonic(), ips)
+        if self.preferred_ip in ips:
+            ips = [self.preferred_ip] + [ip for ip in ips if ip != self.preferred_ip]
+        return list(ips)
+
     def urls(self) -> list[str]:
         if not self.port:
             return []
         token = self.tokens.current()
-        return [f'http://{ip}:{self.port}/u/{token}' for ip in local_ipv4_addresses()]
+        return [f'http://{ip}:{self.port}/u/{token}' for ip in self.addresses()]
 
     def plain_addresses(self) -> list[str]:
-        return [f'http://{ip}:{self.port}' for ip in local_ipv4_addresses()] if self.port else []
+        return [f'http://{ip}:{self.port}' for ip in self.addresses()] if self.port else []
 
     # ------------------------------------------------------------------ upload handling
     def handle_upload(self, client_ip: str, fields: dict, files: list) -> tuple[int, bytes]:
@@ -325,12 +378,15 @@ class PhoneUploadServer:
             code = self.inbox.new_code()
         except InboxError as exc:
             return 503, message_page('Queue is full', str(exc))
-        accepted, rejected, printed = [], [], 0
+        accepted, rejected, printed, uncounted = [], [], 0, False
         for filename, data in files:
             try:
                 job = self.inbox.add_bytes(data, filename, 'phone', code=code,
                                            customer=fields.get('customer', ''), requested=requested)
                 accepted.append((job.name, job.pages))
+                if not job.pages:            # Office file still converting: priced at the counter
+                    uncounted = True
+                    continue
                 try:
                     printed += print_engine.quote(print_engine.PrintOptions(
                         copies=copies, color=requested['color'], pages=requested['pages']), job.pages).printed_pages
@@ -345,7 +401,7 @@ class PhoneUploadServer:
         estimate = ''
         try:
             rate = (self.rates() or {}).get('colour' if requested['color'] else 'bw')
-            if rate:
+            if rate and printed and not uncounted:
                 from decimal import Decimal
                 estimate = f"{self.currency()} {(Decimal(str(rate[1])) * printed).quantize(Decimal('0.01'))}"
         except Exception:
@@ -353,9 +409,14 @@ class PhoneUploadServer:
         return 200, result_page(business, code, accepted, rejected, estimate)
 
 
+IMAGE_MIME_TYPES = ('image/jpeg', 'image/png', 'image/gif', 'image/bmp', 'image/tiff', 'image/webp')
+
+
 def _accept_attr() -> str:
+    # Explicit image types instead of image/*: iPhone Safari then converts HEIC photos to JPEG
+    # during upload, which avoids the most common "my photo will not print" problem.
     exts = sorted(print_engine.PRINTABLE_EXTS)
-    return ','.join(exts + ['application/pdf', 'image/*'])
+    return ','.join(exts + ['application/pdf', *IMAGE_MIME_TYPES])
 
 
 def _make_handler(server: PhoneUploadServer):
@@ -375,9 +436,11 @@ def _make_handler(server: PhoneUploadServer):
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('X-Frame-Options', 'DENY')
+            if self.close_connection:
+                self.send_header('Connection', 'close')     # tell the phone not to reuse a half-read socket
             self.send_header('Content-Security-Policy',
                              "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-                             "form-action 'self'; img-src 'self' data:; base-uri 'none'")
+                             "connect-src 'self'; form-action 'self'; img-src 'self' data:; base-uri 'none'")
             self.end_headers()
             if self.command != 'HEAD':
                 self.wfile.write(body)
@@ -413,17 +476,31 @@ def _make_handler(server: PhoneUploadServer):
                 return
             path = urlsplit(self.path).path
             if not path.startswith('/upload/') or not server.tokens.valid(path[8:].strip('/')):
+                self.close_connection = True
                 return self._send(403, message_page('QR code expired',
                                                     'Scan the QR code on the counter screen again, then resend.'))
             if not server.limiter.allow(self.client_address[0]):
+                self.close_connection = True
                 return self._send(429, message_page('Please wait', 'Too many uploads from this phone. Try again in a few minutes.'))
+            if not server.upload_slots.acquire(blocking=False):
+                self.close_connection = True
+                return self._send(503, message_page('Counter is busy', 'Other customers are sending files right now. '
+                                                    'Please try again in a moment.'))
+            try:
+                self._receive_upload()
+            finally:
+                server.upload_slots.release()
+
+        def _receive_upload(self):
             try:
                 length = int(self.headers.get('Content-Length') or 0)
             except ValueError:
                 length = 0
             if length <= 0:
+                self.close_connection = True
                 return self._send(411, message_page('Upload failed', 'Please try again.'))
             if length > MAX_UPLOAD_BYTES:
+                self.close_connection = True       # the unread body must not be parsed as a new request
                 return self._send(413, message_page('Files too large',
                                                     f'Send less than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB at a time.'))
             try:
