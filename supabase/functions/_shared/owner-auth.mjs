@@ -78,7 +78,7 @@ export async function verifyOwnerMfaRequest({
       ok: false,
       status: 401,
       code: "AUTH_REQUIRED",
-      error: "Owner login required.",
+      error: "Admin login required.",
     };
   }
   const jwt = header.slice(7).trim();
@@ -87,7 +87,7 @@ export async function verifyOwnerMfaRequest({
       ok: false,
       status: 401,
       code: "AUTH_REQUIRED",
-      error: "Owner login required.",
+      error: "Admin login required.",
     };
   }
 
@@ -133,7 +133,7 @@ export async function verifyOwnerMfaRequest({
       ok: false,
       status: 403,
       code: "FORBIDDEN_NOT_OWNER",
-      error: "Access denied: Only the verified Café Desk owner account can access this API.",
+      error: "Access denied: Only the verified Café Desk admin account can access this API.",
     };
   }
 
@@ -159,7 +159,7 @@ export async function verifyOwnerMfaRequest({
       status: 403,
       code: "MFA_REQUIRED",
       error:
-        "Multi-factor authentication (AAL2) is required for owner operations. " +
+        "Multi-factor authentication (AAL2) is required for admin operations. " +
         "Verify your 6-digit authenticator code and try again.",
     };
   }

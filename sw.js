@@ -1,4 +1,4 @@
-/* Café Desk Owner Console — service worker (network-first with offline fallback) */
+/* Café Desk Admin Console — service worker (network-first with offline fallback) */
 const VERSION = 'cafedesk-console-v4';
 const CORE = [
   '/dashboard',

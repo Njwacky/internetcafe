@@ -128,7 +128,7 @@ DEMO_KEY_WARNING = (
 # installer) instead of a terminal. Shown as an in-app notice card, never as a crash-style
 # error dialog: a warning about build hygiene must not read like the app is broken.
 OWNER_BUILD_NOTE = (
-    'This is an owner/preview build. It verifies licences against the sample public key '
+    'This is an admin/preview build. It verifies licences against the sample public key '
     'that ships in the repository, so it is meant for testing — not for the counter.'
 )
 
@@ -388,7 +388,7 @@ def verify_license_token(
     try:
         pub.verify(sig_bytes, signing_input)
     except InvalidSignature as exc:
-        raise LicenseError('Activation key signature is invalid or was not issued by the owner.') from exc
+        raise LicenseError('Activation key signature is invalid or was not issued by the Café Desk team.') from exc
 
     try:
         payload = json.loads(payload_bytes.decode('utf-8'))
@@ -402,7 +402,7 @@ def verify_license_token(
     if token_mid != local_mid:
         raise LicenseError(
             f'This activation key belongs to another computer ({token_mid}). '
-            f'This computer\'s Machine ID is {local_mid}. Please request a new key from the owner.'
+            f'This computer\'s Machine ID is {local_mid}. Please request a new key from the Café Desk team.'
         )
 
     issued_date = _parse_iso_date(payload.get('iat', ''), 'issue date')
@@ -422,7 +422,7 @@ def verify_license_token(
     if now_date > expiry_date:
         raise LicenseError(
             f'Your 1-year Café Desk license expired on {expiry_date.isoformat()}. '
-            f'Send Machine ID {local_mid} to the owner to renew.'
+            f'Send Machine ID {local_mid} to the Café Desk team to renew.'
         )
 
     days_left = (expiry_date - now_date).days
@@ -499,7 +499,7 @@ def verify_addon_token(
         if feature not in info.get('features', []):
             raise LicenseError(
                 'That key is a standard Café Desk computer license and does not include PDF Password Remover approval. '
-                'Ask the owner for a Paid PDF Unlock Add-on Key (CDADD1...).'
+                'Ask the Café Desk team for a Paid PDF Unlock Add-on Key (CDADD1...).'
             )
         return dict(info, feature=feature)
 
@@ -518,7 +518,7 @@ def verify_addon_token(
     try:
         pub.verify(sig_bytes, signing_input)
     except InvalidSignature as exc:
-        raise LicenseError('Add-on key signature is invalid or was not approved by the owner.') from exc
+        raise LicenseError('Add-on key signature is invalid or was not approved by the admin.') from exc
 
     try:
         payload = json.loads(payload_bytes.decode('utf-8'))
@@ -538,7 +538,7 @@ def verify_addon_token(
     if token_mid != local_mid:
         raise LicenseError(
             f'This add-on key belongs to another computer ({token_mid}). '
-            f'This computer\'s Machine ID is {local_mid}. Request owner approval for this Machine ID.'
+            f'This computer\'s Machine ID is {local_mid}. Request admin approval for this Machine ID.'
         )
 
     issued_date = _parse_iso_date(payload.get('iat', ''), 'issue date')
@@ -650,7 +650,7 @@ def current_addon_status(
         'valid': False,
         'feature': feature,
         'machine_id': mid,
-        'reason': 'Paid add-on locked — owner approval & add-on activation key required for this Machine ID.',
+        'reason': 'Paid add-on locked — admin approval & add-on activation key required for this Machine ID.',
     }
 
 

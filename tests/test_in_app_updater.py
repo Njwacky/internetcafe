@@ -707,7 +707,7 @@ class InAppUpdaterUnitTests(unittest.TestCase):
                         )
             msg = str(ctx.exception)
             self.assertIn('Security check failed', msg)
-            self.assertIn('did not match owner signature', msg)
+            self.assertIn('did not match the official signature', msg)
             self.assertIn('Sync GitHub Release', msg)
             self.assertIn('NOT changed', msg)
             self.assertEqual(list(Path(tmp).iterdir()), [])

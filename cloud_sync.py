@@ -403,14 +403,14 @@ def download_and_verify_update(
     unsigned_allowed = bool(allow_unsigned) and not getattr(sys, 'frozen', False)
     if not clean_sig and not unsigned_allowed:
         raise ValueError(
-            'Refusing update download: this release is not signed by the owner. '
-            'Ask the owner to publish a signed release (this build will not install '
+            'Refusing update download: this release is not signed by the Café Desk team. '
+            'Ask the Café Desk team to publish a signed release (this build will not install '
             'an unverified installer).'
         )
     if clean_sig and not verify_release_signature(version_label, clean_hash, clean_sig):
         raise ValueError(
             'Security check failed: installer Ed25519 signature is invalid or was not '
-            'issued by the owner. Download refused.'
+            'issued by the Café Desk team. Download refused.'
         )
 
     out_folder = Path(dest_dir)
@@ -451,10 +451,10 @@ def download_and_verify_update(
         part_path.unlink(missing_ok=True)
         raise ValueError(
             f'Security check failed: downloaded installer SHA-256 ({actual_hash[:12]}…) '
-            f'did not match owner signature ({clean_hash[:12]}…) for v{version_label}. '
+            f'did not match the official signature ({clean_hash[:12]}…) for v{version_label}. '
             'File deleted and your copy was NOT changed. '
             'This usually means the published update record is out of date (the file on the '
-            'server changed after it was signed). Please ask the owner to open the Owner '
+            'server changed after it was signed). Please ask the Café Desk team to open the Admin '
             'Dashboard and click “Sync GitHub Release” for this version, then try again.'
         )
 
@@ -733,12 +733,12 @@ def sync_multi_pc_sales(settings: dict, sync_secret: str, local_sales: list[dict
                 'p_after':after,'p_read':read},timeout=18.0)
         except RuntimeError as exc:
             if 'PGRST202' in str(exc) or ('404' in str(exc) and 'sync_shop_sales_v2' in str(exc)):
-                raise RuntimeError('Complete sales sync requires the protocol 2 database migration. Contact the owner; totals were not reconciled.') from exc
+                raise RuntimeError('Complete sales sync requires the protocol 2 database migration. Contact the Café Desk team; totals were not reconciled.') from exc
             raise
         if not isinstance(res,dict) or not res.get('ok'):
             raise RuntimeError(str(res.get('error') if isinstance(res,dict) else 'Could not sync shop sales.'))
         if res.get('protocol')!=2:
-            raise RuntimeError('Complete sales sync requires the protocol 2 database migration. Contact the owner; totals were not reconciled.')
+            raise RuntimeError('Complete sales sync requires the protocol 2 database migration. Contact the Café Desk team; totals were not reconciled.')
         return res
     # Authenticate/check protocol before uploading any customer ledger rows.
     request([])
@@ -1054,7 +1054,7 @@ def owner_publish_app_release(
 
 def owner_revoke_license_id(
     license_id: str,
-    reason: str = 'Revoked by owner',
+    reason: str = 'Revoked by admin',
     *,
     config_path: Path = OWNER_SUPABASE_CONFIG_PATH,
 ) -> None:
@@ -1070,7 +1070,7 @@ def owner_revoke_license_id(
         cfg['service_role_key'],
         'PATCH',
         f'/rest/v1/issued_machine_keys?license_id=eq.{urllib.parse.quote(lid)}',
-        payload={'revoked': True, 'revoke_reason': str(reason or 'Revoked by owner')[:160]},
+        payload={'revoked': True, 'revoke_reason': str(reason or 'Revoked by admin')[:160]},
         extra_headers={'Prefer': 'return=minimal'},
     )
 

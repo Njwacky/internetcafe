@@ -193,7 +193,7 @@ def remove_pdf_password(source, destination, password=''):
         mid = addon_status.get('machine_id') or license_guard.get_machine_id()
         raise ValueError(
             f'PDF Password Remover is a paid add-on and is not activated on this computer (Machine ID: {mid}). '
-            f'Request owner approval and enter your Paid Add-on Key first.'
+            f'Request admin approval and enter your Paid Add-on Key first.'
         )
 
     assert_safe_user_input(source)

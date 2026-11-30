@@ -173,7 +173,7 @@ def select_release_package(
         raise ValueError(f'Release v{ver} is missing a download URL or SHA-256 checksum.')
     if not chosen['signature'] and not allow_unsigned:
         raise UnsignedUpdateError(
-            f'Version {ver} is published without an owner signature. '
+            f'Version {ver} is published without an official Café Desk signature. '
             'For safety Café Desk will not apply an unverified update.'
         )
     if chosen['kind'] == 'exe' and not plat.startswith('win'):
