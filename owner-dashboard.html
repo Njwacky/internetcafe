@@ -1253,7 +1253,17 @@ async function sendEmailOtp() {
   });
   btn.disabled = false;
   btn.textContent = "✉ Resend login code";
-  if (error) return toast(error.message, "err");
+  if (error) {
+    if (/rate limit|too many|security purposes/i.test(error.message || "")) {
+      // Supabase's built-in mailer only sends a couple of emails per hour.
+      // Don't leave the admin stuck: keep the code box open (the last email's
+      // code still works) and offer the password tab, which sends no email.
+      $("#otpVerifyArea").classList.remove("hidden");
+      $("#authMsg").textContent = "Email limit reached (only 2 login emails per hour). Type the 8-digit code from your most recent email, or use Email + password — no email needed.";
+      return toast("Login email limit reached — use your last code or Email + password.", "err");
+    }
+    return toast(error.message, "err");
+  }
   $("#otpVerifyArea").classList.remove("hidden");
   $("#authMsg").textContent = "Check " + email + " for your sign-in link or 8-digit code.";
   toast("Login code sent to " + email, "info");
