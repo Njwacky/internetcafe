@@ -110,6 +110,8 @@ def _default_dict():
         'currency':'R',
         'prices':[],
         'receipt_service_links':{},
+        'print_price_links':{},
+        'print_prefs':{},
         'station_name':_default_station(),
         'shop_id':'',
         'city_label':'',
@@ -155,6 +157,7 @@ def _parse_settings_file(target):
             'pin_salt','pin_hash','currency','prices','failed_attempts','lockout_until_epoch',
             'station_name','shop_id','city_label','lan_sync_folder','supabase_url','supabase_anon_key',
             'telemetry_enabled','telemetry_consent_asked','receipt_service_links',
+            'print_price_links','print_prefs',
         )
     })
     default.update(business_name=name,business_icon=icon if icon in ICONS else DEFAULT_ICON)
@@ -167,6 +170,8 @@ def _parse_settings_file(target):
     default['supabase_anon_key']=str(default.get('supabase_anon_key') or '').strip()[:512]
     default['telemetry_enabled']=bool(default.get('telemetry_enabled'))
     default['telemetry_consent_asked']=bool(default.get('telemetry_consent_asked'))
+    default['print_price_links']=_clean_print_links(default.get('print_price_links'))
+    default['print_prefs']=_clean_print_prefs(default.get('print_prefs'))
     return default
 def load_settings(path=None,strict=False):
     target=Path(path or settings_path())
@@ -386,3 +391,45 @@ def save_receipt_service_links(links,path=None):
         raise ValueError('Choose an existing price-list service for each saved-work rate.')
     data['receipt_service_links']=dict(links)
     _write(data,path)
+
+
+PRINT_PAPERS=('A4','Letter','A3','A5','Legal')
+
+
+def _clean_print_links(value):
+    if not isinstance(value,dict): return {}
+    return {k:str(v)[:80] for k,v in value.items() if k in ('bw','colour') and isinstance(v,str) and v.strip()}
+
+
+def _clean_print_prefs(value):
+    value=value if isinstance(value,dict) else {}
+    out={}
+    printer=value.get('printer')
+    if isinstance(printer,str) and printer.strip(): out['printer']=printer.strip()[:200]
+    if value.get('paper') in PRINT_PAPERS: out['paper']=value['paper']
+    out['defender_scan']=bool(value.get('defender_scan'))
+    out['phone_autostart']=bool(value.get('phone_autostart'))
+    try: hours=int(value.get('retention_hours',2))
+    except (TypeError,ValueError): hours=2
+    out['retention_hours']=min(max(hours,1),24)
+    return out
+
+
+def save_print_price_links(links,path=None):
+    """Staff-selected per-page rates for the Print station (names from the price list)."""
+    data=load_settings(path,strict=True)
+    names={row['name'] for row in data['prices']}
+    if not isinstance(links,dict) or any(k not in ('bw','colour') or v not in names for k,v in links.items()):
+        raise ValueError('Choose an existing price-list service for each print rate.')
+    data['print_price_links']=_clean_print_links(links)
+    _write(data,path)
+    return data['print_price_links']
+
+
+def save_print_prefs(prefs,path=None):
+    data=load_settings(path,strict=True)
+    merged=dict(data.get('print_prefs') or {})
+    merged.update(prefs or {})
+    data['print_prefs']=_clean_print_prefs(merged)
+    _write(data,path)
+    return data['print_prefs']
