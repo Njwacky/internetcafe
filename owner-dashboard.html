@@ -211,7 +211,19 @@
   tbody tr:last-child td{border-bottom:0}
   .mid{font-family:"JetBrains Mono",monospace;font-weight:700;color:var(--lime);white-space:nowrap;font-size:12px}
   .cell-sub{font-size:10.8px;color:var(--dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .row-actions{display:flex;gap:6px;flex-wrap:wrap}
+  .row-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  /* Icon-only row actions: square, same height as .btn-sm, label in aria-label + floating tooltip */
+  .btn-icon{width:32px;height:32px;padding:0;border-radius:9px;flex:0 0 auto}
+  .btn-icon svg{width:16px;height:16px;display:block;pointer-events:none}
+  .btn-icon.btn-wa-ghost{background:rgba(37,211,102,.12);color:#5fe08f;border-color:rgba(37,211,102,.32)}
+  .btn-icon.btn-wa-ghost:hover{background:rgba(37,211,102,.22)}
+  .btn-icon:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+  .icon-sep{width:1px;height:20px;background:var(--line-2);margin:0 2px}
+  .tip{position:fixed;z-index:9999;pointer-events:none;padding:6px 9px;border-radius:8px;background:#0b1220;color:var(--ink);
+       border:1px solid var(--line-2);font-size:11.5px;font-weight:600;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.35);
+       opacity:0;transform:translateY(2px);transition:opacity .12s,transform .12s}
+  .tip.show{opacity:1;transform:none}
+  @media (prefers-reduced-motion:reduce){.tip{transition:none}}
 
   /* ---------- charts / bars ---------- */
   .bar-row{display:grid;grid-template-columns:132px 1fr 74px;align-items:center;gap:11px;padding:5px 0}
@@ -1094,6 +1106,51 @@ function esc(v) {
   return d.innerHTML;
 }
 function attr(v) { return esc(v).replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+
+/* ---------------- icon buttons ---------------- */
+// Inline SVG (no icon font / CDN, works with the page CSP). Stroke icons follow currentColor.
+const ACTION_SVG = (body, filled = false) =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" ${filled
+    ? 'fill="currentColor"'
+    : 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'}>${body}</svg>`;
+const ACTION_ICONS = {
+  copy: ACTION_SVG('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+  repair: ACTION_SVG('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>'),
+  whatsapp: ACTION_SVG('<path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.21 3.08c.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35zM12.05 21.8h-.01a9.87 9.87 0 0 1-5.03-1.38l-.36-.21-3.74.98 1-3.65-.24-.37a9.86 9.86 0 0 1-1.51-5.26c0-5.45 4.44-9.88 9.9-9.88 2.64 0 5.12 1.03 6.99 2.9a9.82 9.82 0 0 1 2.89 6.99c0 5.45-4.44 9.88-9.89 9.88zm8.41-18.3A11.81 11.81 0 0 0 12.05 0C5.5 0 .16 5.34.16 11.89c0 2.1.55 4.14 1.59 5.95L.06 24l6.3-1.65a11.88 11.88 0 0 0 5.68 1.45h.01c6.55 0 11.89-5.34 11.89-11.89 0-3.18-1.24-6.16-3.48-8.41z"/>', true),
+  pausePc: ACTION_SVG('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M10 7.5v5M14 7.5v5"/>'),
+  resumePc: ACTION_SVG('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m10 7 5 3-5 3z"/>'),
+  trash: ACTION_SVG('<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>'),
+  pauseKey: ACTION_SVG('<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 6.8-6.8M15 8l2 2M18 5l2 2"/><path d="M17 15v6M21 15v6"/>'),
+  resumeKey: ACTION_SVG('<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 6.8-6.8M15 8l2 2M18 5l2 2"/><path d="m16 15 5 3-5 3z"/>'),
+};
+// One accessible icon button. `label` is the spoken name and the tooltip; `data` = data-* attributes.
+function iconBtn(icon, label, variant, data) {
+  const attrs = Object.entries(data || {}).map(([k, v]) => ` data-${k}="${attr(v)}"`).join("");
+  return `<button type="button" class="btn ${variant} btn-sm btn-icon" aria-label="${attr(label)}" data-tip="${attr(label)}"${attrs}>${ACTION_ICONS[icon]}</button>`;
+}
+
+// Floating tooltip: position:fixed so it is never clipped by the scrolling tables.
+function installTooltips() {
+  let tip = null, owner = null;
+  const hide = () => { if (tip) tip.classList.remove("show"); owner = null; };
+  const show = (el) => {
+    if (!tip) { tip = document.createElement("div"); tip.className = "tip"; tip.setAttribute("role", "tooltip"); document.body.appendChild(tip); }
+    owner = el;
+    tip.textContent = el.dataset.tip;
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    const left = Math.max(6, Math.min(window.innerWidth - w - 6, r.left + r.width / 2 - w / 2));
+    const top = r.top - h - 8 >= 6 ? r.top - h - 8 : r.bottom + 8;
+    tip.style.left = `${left}px`; tip.style.top = `${top}px`;
+    tip.classList.add("show");
+  };
+  document.addEventListener("mouseover", (e) => { const el = e.target.closest && e.target.closest("[data-tip]"); if (el) { if (el !== owner) show(el); } else if (owner) hide(); });
+  document.addEventListener("focusin", (e) => { const el = e.target.closest && e.target.closest("[data-tip]"); el ? show(el) : hide(); });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("scroll", hide, true);
+  document.addEventListener("click", hide, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
+}
+installTooltips();
 function num(v) { return nf.format(Math.round(Number(v) || 0)); }
 function money(cents, cur = "R") {
   const val = (Number(cents) || 0) / 100;
@@ -2121,7 +2178,7 @@ function renderAnalytics() {
           <td style="text-align:right;font-weight:700;font-variant-numeric:tabular-nums">${num(row.visits)}</td>
           <td style="text-align:right;font-weight:700;font-variant-numeric:tabular-nums">${row.onlineSeconds ? esc(fmtDur(row.onlineSeconds)) : "—"}</td>
           <td style="color:var(--dim);font-size:11.5px">${st ? relTime(st.last_seen_at) : relTime(row.last)}</td>
-          <td><button class="btn btn-danger btn-sm" data-delete-machine="${attr(mid)}">Delete PC data</button></td>
+          <td>${iconBtn("trash", "Delete PC data", "btn-danger", { "delete-machine": mid })}</td>
         </tr>`;
       }).join("")
     : `<tr><td colspan="7" class="empty">No machines reporting yet.</td></tr>`;
@@ -2184,14 +2241,18 @@ function renderKeysTable() {
       <td>${badge}</td>
       <td>
         <div class="row-actions">
-          <button class="btn btn-ghost btn-sm" data-copy="${attr(k.token)}">Copy key</button>
-          ${!k.revoked && d >= 0 ? `<button class="btn btn-ghost btn-sm" data-repair-signature="${attr(k.license_id)}">Repair signature</button>` : ""}
-          <button class="btn btn-ghost btn-sm" data-wa="${attr(k.machine_id)}" data-token="${attr(k.token)}" data-cust="${attr(k.customer || "")}" data-exp="${attr(String(k.expires_at || "").slice(0, 10))}">WhatsApp</button>
-          ${(() => { const group = state.keys.filter(x => x.machine_id === k.machine_id); const paused = group.length > 0 && group.every(x => x.revoked); return `<button class="btn ${paused ? "btn-ghost" : "btn-danger"} btn-sm" data-pause-machine="${attr(k.machine_id)}" data-on="${paused ? "0" : "1"}">${paused ? "Resume PC" : "Pause PC"}</button>`; })()}
-          <button class="btn btn-danger btn-sm" data-delete-machine="${attr(k.machine_id)}">Delete PC data</button>
+          ${iconBtn("copy", "Copy key", "btn-ghost", { copy: k.token })}
+          ${!k.revoked && d >= 0 ? iconBtn("repair", "Repair signature", "btn-ghost", { "repair-signature": k.license_id }) : ""}
+          ${iconBtn("whatsapp", "Send key on WhatsApp", "btn-wa-ghost", { wa: k.machine_id, token: k.token, cust: k.customer || "", exp: String(k.expires_at || "").slice(0, 10) })}
+          <span class="icon-sep" aria-hidden="true"></span>
+          ${(() => { const group = state.keys.filter(x => x.machine_id === k.machine_id); const paused = group.length > 0 && group.every(x => x.revoked);
+            return paused
+              ? iconBtn("resumePc", "Resume PC", "btn-ghost", { "pause-machine": k.machine_id, on: "0" })
+              : iconBtn("pausePc", "Pause PC", "btn-danger", { "pause-machine": k.machine_id, on: "1" }); })()}
           ${k.revoked
-            ? `<button class="btn btn-ghost btn-sm" data-revoke="${attr(k.license_id)}" data-on="0">Resume key</button>`
-            : `<button class="btn btn-danger btn-sm" data-revoke="${attr(k.license_id)}" data-on="1">Pause key</button>`}
+            ? iconBtn("resumeKey", "Resume key", "btn-ghost", { revoke: k.license_id, on: "0" })
+            : iconBtn("pauseKey", "Pause key", "btn-danger", { revoke: k.license_id, on: "1" })}
+          ${iconBtn("trash", "Delete PC data", "btn-danger", { "delete-machine": k.machine_id })}
         </div>
       </td>
     </tr>`;
@@ -2217,7 +2278,7 @@ function renderReqsTable() {
         <div class="row-actions">
           <button class="btn btn-primary btn-sm" data-approve="${attr(r.id)}">✓ Approve &amp; sign</button>
           <button class="btn btn-danger btn-sm" data-dismiss="${attr(r.id)}">Dismiss</button>
-          <button class="btn btn-danger btn-sm" data-delete-machine="${attr(r.machine_id)}">Delete PC data</button>
+          ${iconBtn("trash", "Delete PC data", "btn-danger", { "delete-machine": r.machine_id })}
         </div>
       </td>
     </tr>`).join("");
@@ -2336,7 +2397,9 @@ function renderFleet() {
           <td>${esc(k.customer || "—")}</td>
           <td class="mono" style="font-size:11.4px">${esc(String(k.expires_at || "").slice(0, 10))}</td>
           <td>${badge}</td>
-          <td><button class="btn ${k.revoked ? "btn-ghost" : "btn-danger"} btn-sm" data-revoke="${attr(k.license_id)}" data-on="${k.revoked ? "0" : "1"}">${k.revoked ? "Resume key" : "Pause key"}</button></td>
+          <td>${k.revoked
+            ? iconBtn("resumeKey", "Resume key", "btn-ghost", { revoke: k.license_id, on: "0" })
+            : iconBtn("pauseKey", "Pause key", "btn-danger", { revoke: k.license_id, on: "1" })}</td>
         </tr>`;
       }).join("")
     : `<tr><td colspan="5" class="empty">No machines yet.</td></tr>`;
