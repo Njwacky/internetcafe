@@ -127,3 +127,21 @@ Customer prints are often ID copies, bank statements and CVs. POPIA section 14 s
 - Defender MpCmdRun: https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus
 - PaperCut web print / release station: https://discover.trinitydc.edu/it/papercut-personal-device/
 - POPIA retention (s14): https://www.paperop.com/resources/document-retention-periods-south-africa/
+
+---
+
+## Implementation status (phase 1, built)
+
+| Piece | File | Notes |
+|---|---|---|
+| Print engine | `print_engine.py` | Checks file content (magic bytes), page ranges, per-page quotes. Windows: SumatraPDF if installed, otherwise the built-in pypdfium2/Pillow → GDI printer DC with DEVMODE (colour, duplex, paper). Non-Windows: CUPS `lp`. LibreOffice converts Office files to PDF. Never uses `ShellExecute`. |
+| Print Inbox | `print_inbox.py` | Held jobs with 4-digit pickup codes, kept in a private temp folder. Deleted after printing or removal, auto-purged after the retention time (default 2 h), and wiped on exit. "Next customer" removes USB/PC jobs; phone jobs keep their codes until printed or expired. |
+| Phone upload | `phone_upload.py` | `ThreadingHTTPServer` on 0.0.0.0:8765 (or the next free port). QR code via ReportLab's encoder, with a token that rotates every 2 min and is valid for 20 min. LAN addresses only, 60 MB per upload, 30 MB per file, 10 files, rate limit, strict CSP. Phones can only upload; there are no counter or download routes. |
+| USB | `usb_drives.py` | Polls removable drive letters every 2.5 s. Lists PDF/picture/Office files up to 4 folders deep and skips hidden/system files. Chosen files are copied into the inbox. Optional Microsoft Defender scan (`MpCmdRun -DisableRemediation`). |
+| UI | `print_ui.py` + `app.py` | New sidebar screen **Print station**. It has the queue with pickup-code search, phone QR plus a full-screen customer poster, a USB picker, "add from this PC", print rates/defaults, and a print dialog with preview, printer, copies, colour, sides, pages, paper and a live price. The nav label shows the number of waiting jobs. |
+| Pricing | `settings_store.print_price_links` | `{'bw': name, 'colour': name}` linked to price-list services. After a successful print, `add_receipt_line()` appends pages × copies at the linked rate to Receipts. |
+| Telemetry | — | "Print station" is intentionally **not** in `ALLOWED_TELEMETRY_SCREENS`, so no Supabase migration is needed. |
+| Build | `packaging/build-windows.bat`, `build-usb.yml` | Added `--hidden-import win32print/win32gui/win32con/print_ui`. |
+| Tests | `tests/test_print_station.py` | 30 tests covering the engine, inbox, live HTTP server, QR, tokens, rate limit, USB scan, settings and receipt wiring. |
+
+Not yet done (phase 2+): AirPrint/IPP bridge, cloud upload outside the shop Wi-Fi, WhatsApp/e-mail intake, and bundling SumatraPDF in the installer.

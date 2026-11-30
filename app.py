@@ -43,6 +43,7 @@ import cards_renderer
 from cards_ui import show_cards
 import forms_renderer
 from forms_ui import show_forms
+import print_ui
 import license_guard
 import license_ui
 import cloud_sync
@@ -159,6 +160,8 @@ class CafeDesk(ctk.CTk):
             try: self.status.set('Startup problem • '+self._startup_error+' • use the sidebar or Help & privacy')
             except Exception: pass
         self.after(1800,self._notify_pending_sales)
+        self.print_station=None
+        self.after(900,self._start_print_station)
         if settings_corrupted:
             self.status.set('Settings file damaged • staff access locked fail-closed until restored')
         if not settings_corrupted and not self._startup_error:
@@ -173,6 +176,28 @@ class CafeDesk(ctk.CTk):
         lic_init=license_guard.current_license_status()
         if lic_init.get('valid') and lic_init.get('days_remaining',999)<=14 and not settings_corrupted:
             self.status.set(f"License expires in {lic_init['days_remaining']} day(s) ({lic_init['expires_at']}) • open About & contact to renew")
+    def _start_print_station(self):
+        # Phone uploads and USB detection keep working while staff use other tools.
+        try: print_ui.get_station(self)
+        except Exception as exc:
+            log_exception('print station', exc)
+            self.status.set('Print station could not start: '+str(exc))
+    def add_receipt_line(self,name,price,qty):
+        """Append a priced, not-yet-recorded receipt line (used by the Print station)."""
+        currency=str(settings_store.load_settings().get('currency','R'));business=self.business_name.get()
+        try:
+            qty=int(qty)
+            if not 1<=qty<=999: raise ValueError
+        except (TypeError,ValueError): return False
+        if self.receipt_items and (self.receipt_currency!=currency or self.receipt_business!=business):
+            return False
+        if not self.receipt_items:
+            self.receipt_timestamp=datetime.now().astimezone().isoformat(timespec='seconds');self.receipt_business=business;self.receipt_currency=currency
+        if self.receipt_recorded or any(x.get('_reference')==self.receipt_token for x in self.receipt_items):self.receipt_token=uuid.uuid4().hex
+        self.receipt_recorded=False
+        self.receipt_items.append({'name':name,'price':str(price),'qty':qty})
+        if getattr(self,'current',None)=='Receipts':self.show('Receipts')
+        return True
     def note_activity(self,event=None): self.idle.touch()
     def check_idle(self):
         # Security: the idle lock MUST keep rescheduling even if locking raises.
@@ -241,6 +266,7 @@ class CafeDesk(ctk.CTk):
         if not force and saved_services.unprotected_sales(self.receipt_items) and not messagebox.askyesno('Saved sales are not protected','Some saved work has neither a sales record nor a durable retry copy. Closing now can lose those earnings. Retry Record sale from Receipts first. Close anyway?',parent=self):return
         if not force and self.has_unsaved_work() and not messagebox.askyesno('Close Café Desk?','Current workspace data (drafts, scans, OCR text/images, PDF queues, cards, forms or sheets) will be closed. Save any work you need first. If recovery is enabled, the latest copy may not include recent changes. Close anyway?',parent=self): return
         self._recovery_store.invalidate()
+        if getattr(self,'print_station',None) is not None: self.print_station.shutdown()
         self.remove_session_files(); self.destroy()
     def _enforce_licence_revocation(self,reasons):
         """Actually enforce an owner revocation - never rely on a cancelable close.
@@ -1073,6 +1099,7 @@ class CafeDesk(ctk.CTk):
             'About & contact':'View Café Desk version details, developer contact email, and GitHub links — click to open or copy.',
             'Price list':'Search the read-only price list. Staff add prices and units in PIN-protected Price settings.',
             'PDF tools':'Add PDFs, arrange them, then merge and save. Extract or split pages, or unlock password-protected PDFs (paid Machine-ID add-on with admin approval).',
+            'Print station':'Start phone printing and show the QR code: customers scan it, send files and get a 4-digit pickup code. Plug in a USB drive to list its PDFs, pictures and Office files. Jobs wait in the queue until you press Print; the per-page price is added to Receipts and the file is deleted after printing.',
             'Bluetooth files':'On Windows, pair the phone in Bluetooth settings, open the Windows Bluetooth transfer window, and choose Receive files. After saving, select the file to use it in Café Desk.' ,
             'Scan & images':'On Windows, find and select a WIA scanner, then scan each page in the app and save a PDF. Preview selected images and recognise English text with OCR (direct Tesseract download link is in Help & privacy).',
             'A4 picture sheets':'Add images, choose a layout, move and resize in Free layout, then save a PDF or project. Print PDFs at actual size.',
@@ -1111,7 +1138,7 @@ class CafeDesk(ctk.CTk):
         self.heading(self.body,'Help & privacy','A quick guide for staff and customers.')
         manual_banner=card(self.body);manual_banner.pack(fill='x',pady=(0,10))
         label(manual_banner,'Full Printable User Manual, Menu Guide & Sales Handbook',size=15,bold=True,color=LIME).pack(anchor='w',padx=18,pady=(15,4))
-        label(manual_banner,'Open the complete formatted HTML handbook (all 17 sidebar tools, 5-minute shop setup, 30-second pitch & printable A4 handout) locally in your browser.',size=12,color=MUTED,wraplength=740,justify='left').pack(anchor='w',padx=18,pady=(0,10))
+        label(manual_banner,'Open the complete formatted HTML handbook (all 18 sidebar tools, 5-minute shop setup, 30-second pitch & printable A4 handout) locally in your browser.',size=12,color=MUTED,wraplength=740,justify='left').pack(anchor='w',padx=18,pady=(0,10))
         button(manual_banner,'Open Full Manual & Sales Guide (HTML)  ↗',self.open_user_manual,fg_color=LIME,hover_color='#A9EB65',text_color='#142018').pack(anchor='w',padx=18,pady=(0,15))
         self._build_notice_card()
         sections=[('1  Set prices','A staff member opens Price settings, enters each service and price (include units such as per page), and saves. Everyone can view the read-only Price list.'),('2  Create a CV','Open Career documents, choose a template, add details and optionally a photo. Create the draft, edit it, then save a PDF or a project to continue later.'),('3  Merge PDFs','In the CV screen, add the draft to PDF merge, or open PDF tools and add existing PDFs. Arrange them and save the merged file.'),('4  Scan and extract text','Open Scan & images. On Windows, find and select a WIA scanner, scan each page and save a PDF. Alternatively use your scanner app. Preview selected images and extract English text with Tesseract OCR (direct download link below).'),('5  Print photos','Open A4 picture sheets, add pictures and choose a layout or custom dimensions. Save the PDF, then print from your PDF viewer at actual size.'),('6  Receipts and reports','Successfully saved customer exports automatically appear in Receipts and sales totals. Saving a receipt records manual lines too. Unsaved drafts and temporary files never count. Sales reports offer Today and This month. Payment and tax are not tracked.'),('7  Finish with a customer','Use Next customer to clear the current workspace, temporary merge files and recovery copies and lock staff. Saved files and originals stay on the computer.')]
@@ -1694,7 +1721,7 @@ class CafeDesk(ctk.CTk):
         info=ctk.CTkFrame(side,fg_color='#273248',corner_radius=12); info.pack(side='bottom',fill='x',padx=15,pady=12)
         label(info,'PRIVATE BY DEFAULT',size=10,bold=True,color='#B9FF70').pack(anchor='w',padx=13,pady=(12,3)); label(info,'Files stay on this computer\nunless you choose AI.\nUsage stats are opt-in.',size=11,color='#B9C7DC',justify='left').pack(anchor='w',padx=13,pady=(0,12))
         nav=ctk.CTkScrollableFrame(side,fg_color='transparent',corner_radius=0);nav.pack(side='top',fill='both',expand=True,padx=(6,0))
-        for name,icon in [('Home','⌂'),('Price list','≡'),('PDF tools','▤'),('Bluetooth files',None),('Scan & images','▧'),('A4 picture sheets','▦'),('Career documents','✎'),('Cards & invitations','▭'),('Forms creator','⊞'),('Receipts','▣'),('Sales reports','▧'),('Price settings','≡'),('Business settings','⚙'),('AI settings','✦'),('Projects & recovery','▣'),('About & contact','ⓘ'),('Help & privacy','?')]:
+        for name,icon in [('Home','⌂'),('Price list','≡'),('PDF tools','▤'),('Bluetooth files',None),('Print station','⎙'),('Scan & images','▧'),('A4 picture sheets','▦'),('Career documents','✎'),('Cards & invitations','▭'),('Forms creator','⊞'),('Receipts','▣'),('Sales reports','▧'),('Price settings','≡'),('Business settings','⚙'),('AI settings','✦'),('Projects & recovery','▣'),('About & contact','ⓘ'),('Help & privacy','?')]:
             btn_kw={'image':self.icon_images['bluetooth_nav_muted'],'compound':'left','text':f' {name}'} if icon is None else {'text':f'{icon}   {name}'}
             b=ctk.CTkButton(nav,height=38,anchor='w',corner_radius=10,fg_color='transparent',hover_color='#303C55',text_color='#C4D0E5',font=ctk.CTkFont(family=FONT,size=13,weight='bold'),command=lambda n=name:self.show(n),**btn_kw); b.pack(fill='x',padx=(5,4),pady=2); self.nav_buttons[name]=b
         main=ctk.CTkFrame(self,fg_color='transparent'); main.grid(row=0,column=1,sticky='nsew'); main.grid_rowconfigure(1,weight=1); main.grid_columnconfigure(0,weight=1)
@@ -1742,9 +1769,10 @@ class CafeDesk(ctk.CTk):
             b.configure(fg_color='#344663' if active else 'transparent',text_color='white' if active else '#C4D0E5')
             if key=='Bluetooth files':
                 b.configure(image=self.icon_images['bluetooth_nav' if active else 'bluetooth_nav_muted'])
+        if getattr(self,'print_station',None) is not None: self.print_station.view=None
         for child in self.container.winfo_children(): safe_destroy(child)
         self.body=ctk.CTkScrollableFrame(self.container,fg_color='transparent',corner_radius=0); self.body.pack(fill='both',expand=True)
-        {'Home':self.home,'Projects & recovery':self.projects_screen,'Help & privacy':self.help_screen,'About & contact':self.about_screen,'Price list':self.price_list_screen,'PDF tools':self.pdf_screen,'Bluetooth files':self.bluetooth_screen,'Scan & images':self.scan_screen,'A4 picture sheets':lambda:PictureSheet(self,self.body,card,label,button),'Career documents':self.career_screen,'Cards & invitations':lambda:show_cards(self,self.body,card,label,button,entry),'Forms creator':lambda:show_forms(self,self.body,card,label,button,entry),'Receipts':self.receipt_screen,'Sales reports':lambda:show_reports(self,self.body,card,label,button,entry),'Price settings':self.price_screen,'Business settings':self.business_screen,'AI settings':self.settings_screen}[name]()
+        {'Home':self.home,'Projects & recovery':self.projects_screen,'Help & privacy':self.help_screen,'About & contact':self.about_screen,'Price list':self.price_list_screen,'PDF tools':self.pdf_screen,'Bluetooth files':self.bluetooth_screen,'Print station':lambda:print_ui.show_print_station(self,self.body,card,label,button,entry),'Scan & images':self.scan_screen,'A4 picture sheets':lambda:PictureSheet(self,self.body,card,label,button),'Career documents':self.career_screen,'Cards & invitations':lambda:show_cards(self,self.body,card,label,button,entry),'Forms creator':lambda:show_forms(self,self.body,card,label,button,entry),'Receipts':self.receipt_screen,'Sales reports':lambda:show_reports(self,self.body,card,label,button,entry),'Price settings':self.price_screen,'Business settings':self.business_screen,'AI settings':self.settings_screen}[name]()
         self._note_screen_visit(name)
 
     def _note_screen_visit(self, screen_name):
@@ -1992,7 +2020,7 @@ class CafeDesk(ctk.CTk):
     def clear_customer(self):
         if self.busy: return messagebox.showinfo('Please wait','Please wait until the current task finishes.',parent=self)
         if not self.can_clear_receipt():return
-        if not messagebox.askyesno('Next customer','Clear the current customer’s draft, project photos, picture sheet, cards, forms, OCR text/images, scanned pages, receipt, temporary merge copies, recovery copies and AI key? Staff will be locked. Saved PDFs, saved projects, Downloads and Bluetooth-received files on disk will NOT be deleted.',parent=self): return
+        if not messagebox.askyesno('Next customer','Clear the current customer’s draft, project photos, picture sheet, cards, forms, OCR text/images, scanned pages, receipt, USB/this-PC print jobs, temporary merge copies, recovery copies and AI key? Staff will be locked. Saved PDFs, saved projects, Downloads and Bluetooth-received files on disk will NOT be deleted.',parent=self): return
         for var in self.values.values(): var.set('')
         if self.current=='Career documents':
             for controls in self.career_entry_controls.values():
@@ -2004,6 +2032,12 @@ class CafeDesk(ctk.CTk):
         self.recovery_enabled=False; self.delete_recovery_copies(notify=False)
         self._set_key_memory(''); self.ai_generation+=1; self.staff_unlocked=False; self.update_lock_button(); self.receipt_items=[]; self.receipt_currency=None; self.receipt_token=uuid.uuid4().hex; self.receipt_timestamp=None; self.receipt_business=None; self.receipt_recorded=False; self.ocr_text=''; self.ocr_images=[]; self.ocr_selected_index=None; self.ocr_scan_animating=True; self.cv_photo=None; self.cv_thumbnail=None; self.sheet={'items':[],'preset':'4 per page','page':0,'selected':None,'mode':'Fit whole image','brightness':100,'gray':False}; self.card_state={'kind':'Business card','template':cards_renderer.CARD_NAMES[0],'sheet':cards_renderer.SHEET_OPTIONS['Business card'][0][0],'crop_marks':True,'photo':None,'business_fields':cards_renderer.default_fields('Business card'),'invitation_fields':cards_renderer.default_fields('Invitation card')}; self.form_state=forms_renderer.default_form_spec()
         if self.ocr_editor and self.ocr_editor.winfo_exists(): self.ocr_editor.delete('1.0','end')
+        station=getattr(self,'print_station',None)
+        if station is not None:
+            # USB / this-PC jobs belong to the customer at the desk; phone jobs carry other
+            # customers' pickup codes and expire on their own after the retention time.
+            for pjob in station.inbox.jobs():
+                if pjob.source!='phone' and pjob.status!='printing': station.inbox.remove(pjob.id)
         self.doc_text=''; self.pdf_files=[]; self.image_files=[]; self.scanned_pages=[]; self.split_source=''; self.split_preview_fingerprint=None; self.unlock_pdf_source=''; self.remove_session_files(); self.session_temp=tempfile.TemporaryDirectory(prefix='cafedesk-')
         if self.doc_editor and self.doc_editor.winfo_exists(): self.doc_editor.delete('1.0','end')
         self.show('Home'); self.status.set('Current workspace cleared  •  Saved files on disk were not deleted')

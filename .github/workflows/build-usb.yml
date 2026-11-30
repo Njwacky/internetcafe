@@ -128,7 +128,7 @@ jobs:
         run: |
           setlocal EnableDelayedExpansion
           for /f "delims=" %%v in ('python -c "from version import __version__; print(__version__)"') do set "CDVER=%%v"
-          python -m PyInstaller --noconfirm --clean --onedir --windowed --name CafeDesk --icon "assets\icons\cafedesk.ico" --exclude-module admin_keygen --collect-all customtkinter --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all reportlab --collect-all cryptography --hidden-import win32com.client --hidden-import pythoncom --add-data "assets;assets" --add-data "cv-design-gallery.html;." --add-data "cafe-desk-manual.html;." --add-data "README.md;." app.py
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name CafeDesk --icon "assets\icons\cafedesk.ico" --exclude-module admin_keygen --collect-all customtkinter --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all reportlab --collect-all cryptography --hidden-import win32com.client --hidden-import pythoncom --hidden-import win32print --hidden-import win32gui --hidden-import win32con --hidden-import print_ui --add-data "assets;assets" --add-data "cv-design-gallery.html;." --add-data "cafe-desk-manual.html;." --add-data "README.md;." app.py
           rem One source of truth for the customer-facing read-me, with the version stamped in.
           copy /y "packaging\HOW-TO-RUN-FROM-USB.txt" "dist\CafeDesk\HOW-TO-RUN-FROM-USB.txt" >nul
           >> "dist\CafeDesk\HOW-TO-RUN-FROM-USB.txt" echo.

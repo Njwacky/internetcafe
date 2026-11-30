@@ -183,13 +183,14 @@ class WiringTests(unittest.TestCase):
         self.assertIn("WorkerPool", src)
         self.assertNotIn("threading.Thread", src)
 
-    def test_screen_dispatch_covers_all_17(self):
+    def test_screen_dispatch_covers_all_18(self):
         app_src = (REPO / "app.py").read_text(encoding="utf-8")
         for name in (
             "Home",
             "Price list",
             "PDF tools",
             "Bluetooth files",
+            "Print station",
             "Scan & images",
             "A4 picture sheets",
             "Career documents",

@@ -1070,7 +1070,7 @@ class DiagnosticRemediationTests(unittest.TestCase):
         manual=repo/'cafe-desk-manual.html'
         self.assertTrue(manual.is_file())
         html=manual.read_text(encoding='utf-8')
-        for expected in ('30-Second Sales Pitch','5-Minute Installation','Complete Left Sidebar Menu','17. Help &amp; privacy','@media print'):
+        for expected in ('30-Second Sales Pitch','5-Minute Installation','Complete Left Sidebar Menu','18. Help &amp; privacy','5. Print station','@media print'):
             self.assertIn(expected,html)
         for pkg in ('packaging/build-windows.bat','packaging/build-unix.sh','.github/workflows/build-usb.yml'):
             self.assertIn('cafe-desk-manual.html',(repo/pkg).read_text(encoding='utf-8'))

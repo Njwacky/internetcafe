@@ -30,7 +30,7 @@ if errorlevel 1 (
 
 .venv\Scripts\python.exe -c "from version import __version__; print(__version__)" > "%TEMP%\cafedesk_version.txt" || (echo Failed to read version.py & exit /b 1)
 set /p CDVER=<"%TEMP%\cafedesk_version.txt"
-.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --windowed --name CafeDesk --icon "assets\icons\cafedesk.ico" --exclude-module admin_keygen --collect-all customtkinter --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all reportlab --collect-all cryptography --hidden-import win32com.client --hidden-import pythoncom --add-data "assets;assets" --add-data "cv-design-gallery.html;." --add-data "cafe-desk-manual.html;." --add-data "README.md;." app.py
+.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --windowed --name CafeDesk --icon "assets\icons\cafedesk.ico" --exclude-module admin_keygen --collect-all customtkinter --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all reportlab --collect-all cryptography --hidden-import win32com.client --hidden-import pythoncom --hidden-import win32print --hidden-import win32gui --hidden-import win32con --hidden-import print_ui --add-data "assets;assets" --add-data "cv-design-gallery.html;." --add-data "cafe-desk-manual.html;." --add-data "README.md;." app.py
 if errorlevel 1 exit /b 1
 
 rem Final gate on the artifact itself: the folder is what becomes Setup.exe.
