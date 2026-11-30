@@ -264,6 +264,8 @@ class CafeDesk(ctk.CTk):
             self._close_confirmed_busy=True
             if not messagebox.askyesno('Task still running','A document is still being processed. Closing now abandons that task.\n\nClose Café Desk anyway?',parent=self):
                 self._close_confirmed_busy=False; return
+        station=getattr(self,'print_station',None)
+        if not force and station is not None and station.busy_printing() and not messagebox.askyesno('Still printing','A customer print is still being sent to the printer. Closing now can cut the print short and deletes the file.\n\nClose Café Desk anyway?',parent=self):return
         if not force and saved_services.unprotected_sales(self.receipt_items) and not messagebox.askyesno('Saved sales are not protected','Some saved work has neither a sales record nor a durable retry copy. Closing now can lose those earnings. Retry Record sale from Receipts first. Close anyway?',parent=self):return
         if not force and self.has_unsaved_work() and not messagebox.askyesno('Close Café Desk?','Current workspace data (drafts, scans, OCR text/images, PDF queues, cards, forms or sheets) will be closed. Save any work you need first. If recovery is enabled, the latest copy may not include recent changes. Close anyway?',parent=self): return
         self._recovery_store.invalidate()

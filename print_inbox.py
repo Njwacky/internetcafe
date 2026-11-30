@@ -8,6 +8,7 @@ is removed when Café Desk closes. File names are never sent anywhere.
 from __future__ import annotations
 
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -45,9 +46,14 @@ class Job:
     created: float
     customer: str = ''
     requested: dict = field(default_factory=dict)
-    status: str = 'waiting'          # waiting | printing | printed | failed
+    status: str = 'waiting'          # converting | waiting | printing | printed | failed
     error: str = ''
     converted_from: str = ''
+
+    @property
+    def printable(self) -> bool:
+        """Ready for the print dialog: converted, counted and not already printing."""
+        return self.kind in ('pdf', 'image') and self.pages > 0 and self.status in ('waiting', 'failed')
 
     def snapshot(self) -> dict:
         return {
@@ -78,7 +84,8 @@ def clean_customer(name: str) -> str:
 
 class PrintInbox:
     def __init__(self, root=None, retention_seconds=DEFAULT_RETENTION_SECONDS,
-                 max_file_bytes=MAX_FILE_BYTES, max_jobs=MAX_ACTIVE_JOBS, converter=None):
+                 max_file_bytes=MAX_FILE_BYTES, max_jobs=MAX_ACTIVE_JOBS, converter=None,
+                 background_convert=False):
         if root is None:
             root = tempfile.mkdtemp(prefix='cafedesk-print-')
         self.root = Path(root)
@@ -96,6 +103,12 @@ class PrintInbox:
         self._listeners = []
         self._reserved: dict[str, float] = {}     # codes handed out but not yet used by a job
         self.closed = False
+        # Office -> PDF conversion can take a minute. With background_convert the file is accepted
+        # at once (status 'converting') and one worker converts jobs in turn, so a phone upload or
+        # the counter UI never waits on LibreOffice, and two conversions never run at the same time.
+        self.background_convert = background_convert
+        self._convert_queue: queue.Queue = queue.Queue()
+        self._convert_thread = None
 
     # ------------------------------------------------------------------ listeners
     def subscribe(self, callback):
@@ -162,7 +175,13 @@ class PrintInbox:
         job_id = uuid.uuid4().hex
         folder = self.root / job_id
         folder.mkdir(mode=0o700)
-        ext = Path(name).suffix.lower() or {'pdf': '.pdf', 'image': '.img', 'office': '.doc'}[kind]
+        # The customer's extension is kept only when it matches the detected content (LibreOffice
+        # needs it for Office files); anything else gets a neutral, content-based extension.
+        ext = Path(name).suffix.lower()
+        allowed = {'pdf': print_engine.PDF_EXTS, 'image': print_engine.IMAGE_EXTS,
+                   'office': print_engine.OFFICE_EXTS}[kind]
+        if ext not in allowed:
+            ext = {'pdf': '.pdf', 'image': '.img', 'office': '.bin'}[kind]
         stored = folder / ('source' + ext)
         try:
             with open(stored, 'xb') as fh:
@@ -193,6 +212,21 @@ class PrintInbox:
     def _finish_add(self, job_id, folder, stored, kind, name, source, code, customer, requested, size):
         converted_from = ''
         print_path = stored
+        if kind == 'office' and self.background_convert:
+            if self._converter is print_engine.convert_office_to_pdf and not print_engine.find_libreoffice():
+                raise InboxError(f'“{name}”: Word, Excel and PowerPoint files need LibreOffice on the counter '
+                                 'computer. Please send a PDF instead.')
+            with self._lock:
+                self._check_capacity()
+                job = Job(id=job_id, code=code or self.new_code(), source=source, name=name, path=Path(stored),
+                          kind='office', pages=0, size=size, created=time.time(), customer=clean_customer(customer),
+                          requested=_clean_requested(requested), status='converting',
+                          converted_from=Path(name).suffix.lower().lstrip('.'))
+                self._jobs[job_id] = job
+            self._start_converter()
+            self._convert_queue.put(job_id)
+            self._notify()
+            return job
         if kind == 'office':
             try:
                 print_path = self._converter(stored, folder / 'converted')
@@ -219,6 +253,46 @@ class PrintInbox:
         self._notify()
         return job
 
+    # ------------------------------------------------------------------ background conversion
+    def _start_converter(self):
+        with self._lock:
+            if self._convert_thread is None or not self._convert_thread.is_alive():
+                self._convert_thread = threading.Thread(target=self._convert_loop, name='cafedesk-office-convert',
+                                                        daemon=True)
+                self._convert_thread.start()
+
+    def _convert_loop(self):
+        while True:
+            job_id = self._convert_queue.get()
+            if job_id is None or self.closed:
+                return
+            job = self.get(job_id)
+            if job is None or job.status != 'converting':
+                continue
+            folder = self.root / job_id
+            error = ''
+            try:
+                pdf = self._converter(job.path, folder / 'converted')
+                pages = print_engine.count_pages(pdf, 'pdf')
+                if pages < 1:
+                    raise InboxError('The converted document has no pages.')
+            except (print_engine.PrintError, InboxError, ValueError, OSError) as exc:
+                error = str(exc) or 'This document could not be converted to PDF.'
+            except Exception:
+                error = 'This document could not be converted to PDF. Ask the customer for a PDF.'
+            with self._lock:
+                current = self._jobs.get(job_id)
+                if current is None:
+                    # Removed (or purged) while LibreOffice was running: the converter may have
+                    # re-created the folder, so wipe it again — no customer file may outlive its job.
+                    shutil.rmtree(folder, ignore_errors=True)
+                    continue
+                if error:
+                    current.status, current.error = 'failed', error[:300]
+                else:
+                    current.path, current.kind, current.pages, current.status = Path(pdf), 'pdf', pages, 'waiting'
+            self._notify()
+
     # ------------------------------------------------------------------ reading
     def jobs(self) -> list[Job]:
         with self._lock:
@@ -235,7 +309,7 @@ class PrintInbox:
 
     def count_waiting(self) -> int:
         with self._lock:
-            return sum(1 for j in self._jobs.values() if j.status in ('waiting', 'failed'))
+            return sum(1 for j in self._jobs.values() if j.status in ('waiting', 'failed', 'converting'))
 
     # ------------------------------------------------------------------ changing
     def mark(self, job_id: str, status: str, error: str = ''):
@@ -265,7 +339,7 @@ class PrintInbox:
         with self._lock:
             # A job stuck in 'printing' (e.g. the worker was abandoned) is purged an hour later.
             old = [j.id for j in self._jobs.values()
-                   if now - j.created > self.retention_seconds + (3600 if j.status == 'printing' else 0)]
+                   if now - j.created > self.retention_seconds + (3600 if j.status in ('printing', 'converting') else 0)]
         for job_id in old:
             self.remove(job_id)
         return len(old)
@@ -278,6 +352,7 @@ class PrintInbox:
 
     def close(self):
         self.closed = True
+        self._convert_queue.put(None)
         with self._lock:
             self._jobs.clear()
         _wipe_dir(self.root)

@@ -35,6 +35,11 @@ class CleanKeyTests(unittest.TestCase):
         self.assertEqual(clipboard_paste.clean_key_text("'sk-or-v1-123'"), 'sk-or-v1-123')
         self.assertEqual(clipboard_paste.clean_key_text('line1\r\nline2'), 'line1\nline2')
 
+    def test_strips_whatsapp_direction_marks_and_lookalike_spaces(self):
+        raw = '\u200eCAFE-1234\u202fABCD\u2028EFGH\u2069\u200f'
+        self.assertEqual(clipboard_paste.clean_key_text(raw), 'CAFE-1234 ABCD\nEFGH')
+        self.assertEqual(clipboard_paste.clean_key_text('\u202a sk-abc\u3000def \u202c', single_line=True), 'sk-abcdef')
+
     def test_single_line_removes_all_whitespace(self):
         self.assertEqual(clipboard_paste.clean_key_text(' AIza Sy\u00a0Abc\n123 ', single_line=True), 'AIzaSyAbc123')
 

@@ -7,9 +7,11 @@ built by ``show_print_station`` is just a view over it.
 from __future__ import annotations
 
 import os
+import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox
@@ -62,15 +64,26 @@ class PrintStation:
     def __init__(self, app):
         self.app = app
         prefs = self.prefs()
-        self.inbox = PrintInbox(retention_seconds=prefs.get('retention_hours', 2) * 3600)
+        self.inbox = PrintInbox(retention_seconds=prefs.get('retention_hours', 2) * 3600, background_convert=True)
         self._business = app.business_name.get() if hasattr(app, 'business_name') else 'Café Desk'
         self._settings_cache = settings_store.load_settings()
         self.server = phone_upload.PhoneUploadServer(
             self.inbox, business=lambda: self._business,
             rates=lambda: print_engine.rates_from_settings(self._settings_cache),
             currency=lambda: str(self._settings_cache.get('currency', 'R')))
-        self.drives: list[usb_drives.Drive] = usb_drives.list_removable_drives()
+        self.drives: list[usb_drives.Drive] = []
         self._known_job_ids = set()
+        self._printers_cache = (0.0, [], '')
+        # Printing runs on its own worker so staff can keep using every other tool while a long job
+        # spools (app.job would mark the whole desk busy). One job at a time, in the order released.
+        self._print_queue: queue.Queue = queue.Queue()
+        self._print_thread = threading.Thread(target=self._print_loop, name='cafedesk-print', daemon=True)
+        self._print_thread.start()
+        # Drive detection can block for seconds on a slow or faulty USB stick, so it never runs on the
+        # Tk thread: a background poller reports changes through the event queue.
+        self._stop = threading.Event()
+        self._usb_thread = threading.Thread(target=self._usb_loop, name='cafedesk-usb-watch', daemon=True)
+        self._usb_thread.start()
         self.view = None            # set by the open screen: object with refresh_queue()/refresh_drives()
         self.inbox.subscribe(self._on_inbox_change_any_thread)
         self._closed = False
@@ -90,6 +103,14 @@ class PrintStation:
 
     def rates(self) -> dict:
         return print_engine.rates_from_settings(self._settings_cache)
+
+    def printers(self, max_age=60.0):
+        """(printer names, default printer), cached: enumerating network printers can be slow."""
+        stamp, names, default = self._printers_cache
+        if time.monotonic() - stamp > max_age or not stamp:
+            names, default = print_engine.list_printers(), print_engine.default_printer()
+            self._printers_cache = (time.monotonic(), names, default)
+        return list(names), default
 
     def reload_settings(self):
         self._settings_cache = settings_store.load_settings()
@@ -142,17 +163,6 @@ class PrintStation:
             self._business = self.app.business_name.get()
             if self.inbox.purge_expired():
                 self.app.status.set('Old print jobs were deleted automatically (privacy)')
-            drives = usb_drives.list_removable_drives()
-            if drives != self.drives:
-                added = [d for d in drives if d not in self.drives]
-                self.drives = drives
-                if added:
-                    self.app.status.set(f'🔌 USB drive detected: {added[0].title} • open Print station to print from it')
-                if self.view:
-                    try:
-                        self.view.refresh_drives()
-                    except tk.TclError:
-                        self.view = None
         except Exception:
             pass
         finally:
@@ -161,8 +171,72 @@ class PrintStation:
             except tk.TclError:
                 pass
 
+    # ------------------------------------------------------------------ USB watcher (background)
+    def _usb_loop(self):
+        last = None
+        while not self._stop.is_set():
+            drives = usb_drives.list_removable_drives()
+            if drives != last:
+                last = drives
+                self._post(lambda d=drives: self._drives_changed(d))
+            self._stop.wait(POLL_MS / 1000)
+
+    def _drives_changed(self, drives):
+        if self._closed:
+            return
+        added = [d for d in drives if d not in self.drives]
+        first_report = not self.drives and not getattr(self, '_drives_reported', False)
+        self.drives = drives
+        self._drives_reported = True
+        if added and not first_report:
+            self.app.status.set(f'🔌 USB drive detected: {added[0].title} • open Print station to print from it')
+        if self.view:
+            try:
+                self.view.refresh_drives()
+            except tk.TclError:
+                self.view = None
+
+    def _post(self, fn):
+        """Run ``fn()`` on the Tk thread (out-of-band event, never disturbs the active app.job)."""
+        if not self._closed:
+            try:
+                self.app.events.put(('ok', lambda _r: fn(), None))
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------ print worker (background)
+    def submit_print(self, job, options, on_done):
+        """Queue a print. ``on_done(result_or_None, error_text)`` runs on the Tk thread."""
+        self.inbox.mark(job.id, 'printing')
+        self._print_queue.put((job.id, options, on_done))
+
+    def _print_loop(self):
+        while True:
+            item = self._print_queue.get()
+            if item is None:
+                return
+            job_id, options, on_done = item
+            job = self.inbox.get(job_id)
+            if job is None:
+                continue
+            try:
+                result = print_engine.print_file(job.path, job.kind, job.pages, options, job_name=f'Café Desk {job.code}')
+                error = ''
+            except print_engine.PrintError as exc:
+                result, error = None, str(exc)
+            except Exception as exc:     # driver/spooler failures must reach staff, not vanish in a thread
+                result, error = None, f'Printing failed: {exc}'
+            if error:
+                self.inbox.mark(job_id, 'failed', error)
+            self._post(lambda r=result, e=error: on_done(r, e))
+
+    def busy_printing(self) -> bool:
+        return any(j.status == 'printing' for j in self.inbox.jobs())
+
     def shutdown(self):
         self._closed = True
+        self._stop.set()
+        self._print_queue.put(None)
         try:
             self.server.stop()
         except Exception:
@@ -280,7 +354,8 @@ class _PrintStationView:
         title = f"{SOURCE_BADGE.get(job.source, '')} {job.name}"
         self.label(left, title, size=13, bold=True).pack(anchor='w')
         req = job.requested or {}
-        bits = [f'Code {job.code}', f'{job.pages} page(s)', SOURCES.get(job.source, job.source),
+        bits = [f'Code {job.code}', f'{job.pages} page(s)' if job.pages else 'pages not counted yet',
+                SOURCES.get(job.source, job.source),
                 datetime.fromtimestamp(job.created).strftime('%H:%M')]
         if job.customer:
             bits.insert(1, job.customer)
@@ -290,17 +365,20 @@ class _PrintStationView:
                 'colour' if req.get('color') else 'B&W',
                 (req.get('duplex') or '').replace('Two-sided ', '2-sided ').replace('One-sided', '1-sided'),
                 f"pages {req['pages']}" if req.get('pages') else ''])))
-        if job.converted_from:
+        if job.converted_from and job.kind == 'pdf':
             bits.append(f'converted from {job.converted_from.upper()}')
         self.label(left, '  •  '.join(bits), size=11, color=MUTED).pack(anchor='w')
         if job.status == 'failed' and job.error:
-            self.label(left, 'Last attempt failed: ' + job.error, size=11, color=RED, wraplength=520,
-                       justify='left').pack(anchor='w')
-        if job.status == 'printing':
-            self.label(row, 'Printing…', size=12, bold=True, color=LIME).pack(side='right', padx=12)
+            prefix = 'Last attempt failed: ' if job.kind != 'office' else 'Could not convert: '
+            self.label(left, prefix + job.error, size=11, color=RED, wraplength=520, justify='left').pack(anchor='w')
+        if job.status in ('printing', 'converting'):
+            text = 'Printing…' if job.status == 'printing' else f'Converting {job.converted_from.upper()} to PDF…'
+            self.label(row, text, size=12, bold=True, color=LIME if job.status == 'printing' else AMBER).pack(
+                side='right', padx=12)
             return
         self.button(row, 'Remove', lambda j=job: self._remove(j), ghost=True, width=80).pack(side='right', padx=(4, 10))
-        self.button(row, 'Print…', lambda j=job: open_print_dialog(self.app, self.station, j), width=90).pack(side='right')
+        if job.printable:
+            self.button(row, 'Print…', lambda j=job: open_print_dialog(self.app, self.station, j), width=90).pack(side='right')
 
     def _remove(self, job):
         if messagebox.askyesno('Remove job?', f'Delete “{job.name}” (code {job.code}) without printing?', parent=self.app):
@@ -329,17 +407,21 @@ class _PrintStationView:
         self.phone_toggle = self.button(btns, 'Start phone printing', self._toggle_phone, width=190)
         self.phone_toggle.pack(side='left', padx=(0, 8))
         self.button(btns, 'Show QR to customers', self._show_poster, secondary=True, width=180).pack(side='left', padx=(0, 8))
+        self.net_row = ctk.CTkFrame(right, fg_color='transparent')
+        self.net_row.pack(anchor='w', pady=(0, 6))
         tools = ctk.CTkFrame(right, fg_color='transparent')
         tools.pack(anchor='w', pady=(0, 6))
         if sys.platform == 'win32':
+            self.button(tools, 'Allow through firewall', self._allow_firewall, ghost=True, width=170).pack(side='left', padx=(0, 8))
             self.button(tools, 'Mobile hotspot settings', self._open_hotspot, ghost=True, width=180).pack(side='left', padx=(0, 8))
         auto = ctk.BooleanVar(value=bool(self.station.prefs().get('phone_autostart')))
         ctk.CTkCheckBox(tools, text='Start automatically when Café Desk opens', variable=auto,
                         command=lambda: self._save_autostart(auto)).pack(side='left')
-        self.label(box, 'Tips: if the page will not open, make sure the phone is not on a “guest” Wi-Fi (guest networks '
-                        'block devices from seeing each other). If Windows Firewall asks, allow Café Desk on Private '
-                        'networks. No router? Turn on Windows Mobile hotspot and let customers join it. The QR code '
-                        'changes every few minutes so photos of old codes stop working.',
+        self.label(box, 'If phones cannot open the page: 1) press “Allow through firewall” once (Windows asks for '
+                        'permission); 2) make sure the phone is on the same Wi-Fi and not a “guest” Wi-Fi, which blocks '
+                        'devices from seeing each other. No router? Turn on Windows Mobile hotspot and let customers join '
+                        'it, then pick the hotspot network for the QR code. The QR code changes every few minutes, so '
+                        'photos of old codes stop working.',
                    size=11, color=MUTED, wraplength=760, justify='left').pack(anchor='w', padx=20, pady=(0, 14))
         self._schedule_qr_refresh()
 
@@ -364,18 +446,62 @@ class _PrintStationView:
                 self.qr_label.configure(image=self.qr_photo, text='')
                 others = server.plain_addresses()
                 self.phone_state.configure(text='● Phone printing is ON', text_color=LIME)
-                self.phone_addr.configure(text='Or type this address in the phone browser:\n' + '\n'.join(others[:3]))
+                self.phone_addr.configure(text='Or type this address in the phone browser:\n' + others[0])
             else:
                 _clear_image(self.qr_label, 'No network')
                 self.phone_state.configure(text='● Running, but this PC has no network address', text_color=AMBER)
                 self.phone_addr.configure(text='Connect this computer to the shop Wi-Fi or router, or turn on Mobile hotspot.')
             self.phone_toggle.configure(text='Stop phone printing')
+            self._refresh_network_choice()
         else:
+            for child in self.net_row.winfo_children():
+                child.destroy()
             self.qr_photo = None
             _clear_image(self.qr_label, 'QR code appears\nwhen started')
             self.phone_state.configure(text='○ Phone printing is OFF', text_color=MUTED)
             self.phone_addr.configure(text='Start it to show the QR code for customers.')
             self.phone_toggle.configure(text='Start phone printing')
+
+    def _refresh_network_choice(self):
+        """Several adapters (Wi-Fi, cable, hotspot, VPN): let staff choose which one the QR code uses."""
+        for child in self.net_row.winfo_children():
+            child.destroy()
+        server = self.station.server
+        ips = server.addresses()
+        if len(ips) < 2:
+            return
+
+        def title(ip):
+            return f'{ip}  (Mobile hotspot)' if ip.startswith('192.168.137.') else ip
+
+        titles = {title(ip): ip for ip in ips}
+        self.label(self.net_row, 'QR code network:', size=12, color=MUTED).pack(side='left', padx=(0, 8))
+        var = ctk.StringVar(value=title(ips[0]))
+
+        def choose(value):
+            server.preferred_ip = titles.get(value, '')
+            self.refresh_phone()
+
+        ctk.CTkOptionMenu(self.net_row, values=list(titles), variable=var, command=choose, width=240).pack(side='left')
+
+    def _allow_firewall(self):
+        """Add one inbound Windows Firewall rule for the phone-printing ports (asks for admin permission)."""
+        base = phone_upload.DEFAULT_PORT
+        rule = 'Cafe Desk phone printing'
+        # Local subnet only: phones on the shop Wi-Fi can connect, the wider internet cannot.
+        args = (f'/c netsh advfirewall firewall delete rule name="{rule}" >nul 2>&1 & '
+                f'netsh advfirewall firewall add rule name="{rule}" dir=in action=allow protocol=TCP '
+                f'localport={base}-{base + 9} remoteip=localsubnet profile=any')
+        try:
+            import ctypes
+            rc = ctypes.windll.shell32.ShellExecuteW(None, 'runas', 'cmd.exe', args, None, 0)
+        except (AttributeError, OSError) as exc:
+            return messagebox.showerror('Firewall', f'Could not open the Windows permission prompt:\n{exc}', parent=self.app)
+        if rc <= 32:
+            return messagebox.showinfo('Firewall not changed', 'Windows did not allow the change (permission was '
+                                       'declined). Ask the computer administrator to press this button.', parent=self.app)
+        messagebox.showinfo('Firewall updated', 'Phones on the shop Wi-Fi can now reach phone printing. '
+                            'Scan the QR code again to test.', parent=self.app)
 
     def _toggle_phone(self):
         server = self.station.server
@@ -480,6 +606,7 @@ class _PrintStationView:
         row = ctk.CTkFrame(box, fg_color='transparent')
         row.pack(fill='x', padx=20, pady=(0, 6))
         self.button(row, 'Add selected to print queue', self._add_usb_selected, width=220).pack(side='left', padx=(0, 8))
+        self.button(row, 'Browse a folder…', self._browse_folder, ghost=True, width=140).pack(side='left', padx=(0, 8))
         self.usb_note = self.label(row, '', size=11, color=MUTED)
         self.usb_note.pack(side='left')
         scan_var = ctk.BooleanVar(value=bool(self.station.prefs().get('defender_scan')))
@@ -718,14 +845,13 @@ class _PrintStationView:
         for child in self.drive_bar.winfo_children():
             child.destroy()
         drives = self.station.drives
+        listing = getattr(self, '_listing_root', None)
+        if listing and listing.get('usb') and listing['root'] not in {d.root for d in drives}:
+            self._clear_usb_listing()          # the drive being shown was unplugged
         if not drives:
-            self.label(self.drive_bar, 'No USB drive detected. Plug one in — it appears here within a few seconds.',
-                       size=12, color=MUTED).pack(side='left')
-            self.usb_files = []
-            self.usb_list.delete(0, 'end')
-            self.usb_note.configure(text='')
-            self._preview_gen += 1
-            self._show_usb_preview(None)
+            self.label(self.drive_bar, 'No USB drive detected. Plug one in — it appears here within a few seconds. '
+                                       'External hard drive or other folder? Use “Browse a folder…”.',
+                       size=12, color=MUTED, wraplength=600, justify='left').pack(side='left')
             return
         for d in drives:
             self.button(self.drive_bar, f'Show files on {d.title}', lambda dr=d: self._scan_drive(dr),
@@ -733,9 +859,24 @@ class _PrintStationView:
         if len(drives) == 1 and not self.usb_files:
             self._scan_drive(drives[0])
 
-    def _scan_drive(self, drive):
+    def _clear_usb_listing(self):
+        self._listing_root = None
+        self.usb_files = []
+        self.usb_list.delete(0, 'end')
+        self.usb_note.configure(text='')
+        self._preview_gen += 1
+        self._show_usb_preview(None)
+
+    def _browse_folder(self):
+        folder = filedialog.askdirectory(parent=self.app, title='Choose a folder to list printable files from')
+        if folder:
+            self._scan_drive(usb_drives.Drive(folder, os.path.basename(folder.rstrip('/\\')) or folder), usb=False)
+
+    def _scan_drive(self, drive, usb=True):
         if self.app.busy:
-            return
+            return messagebox.showinfo('Please wait', 'Another task is still running. Try again in a moment.',
+                                       parent=self.app)
+        self._listing_root = {'root': drive.root, 'usb': usb}
         self.usb_note.configure(text=f'Looking for printable files on {drive.title}…')
 
         def done(result):
@@ -820,7 +961,7 @@ class _PrintStationView:
             rate_vars[key] = var
             ctk.CTkOptionMenu(row, values=[unset] + names, variable=var, width=280).pack(side='right')
         prefs = self.station.prefs()
-        printers = print_engine.list_printers()
+        printers = self.station.printers()[0]
         default_label = 'Windows default printer' if sys.platform == 'win32' else 'System default printer'
         printer_var = ctk.StringVar(value=prefs.get('printer') if prefs.get('printer') in printers else default_label)
         row = ctk.CTkFrame(box, fg_color='transparent')
@@ -894,7 +1035,10 @@ def _add_paths_in_background(app, station, paths, source, scan=False):
         if problems:
             messagebox.showwarning('Some files were not added', '\n'.join(problems[:8]), parent=app)
         if added and len(added) == 1 and not problems:
-            open_print_dialog(app, station, added[0])
+            if added[0].status == 'converting':
+                app.status.set(f'Converting {added[0].name} to PDF… it appears in the print queue when ready')
+            else:
+                open_print_dialog(app, station, added[0])
 
     app.job(f'Adding {len(paths)} file(s) to the print queue…', work, done, timeout=300)
 
@@ -902,15 +1046,19 @@ def _add_paths_in_background(app, station, paths, source, scan=False):
 # ============================================================================ print dialog
 
 def open_print_dialog(app, station, job):
-    if app.busy:
-        return messagebox.showinfo('Please wait', 'Another task is still running.', parent=app)
-    if station.inbox.get(job.id) is None:
+    job = station.inbox.get(job.id)
+    if job is None:
         return messagebox.showinfo('Print', 'This job was already printed or removed.', parent=app)
+    if job.status == 'converting':
+        return messagebox.showinfo('Still converting', f'“{job.name}” is still being converted to PDF. '
+                                   'It can be printed in a moment.', parent=app)
+    if not job.printable:
+        return messagebox.showinfo('Cannot print', job.error or 'This file cannot be printed.', parent=app)
     prefs = station.prefs()
     rates = station.rates()
     currency = str(station._settings_cache.get('currency', 'R'))
-    printers = print_engine.list_printers()
-    default = prefs.get('printer') if prefs.get('printer') in printers else print_engine.default_printer()
+    printers, system_default = station.printers()
+    default = prefs.get('printer') if prefs.get('printer') in printers else system_default
     if not printers:
         printers = [default] if default else []
     req = job.requested or {}
@@ -1023,38 +1171,35 @@ def open_print_dialog(app, station, job):
         if q is None:
             return
         opts = options()
-        if not opts.printer and not print_engine.default_printer():
+        if not opts.printer and not station.printers()[1]:
             return messagebox.showerror('No printer', 'No printer is installed or selected.', parent=win)
         if print_engine.is_virtual_printer(opts.printer) and not messagebox.askyesno(
                 'Not a paper printer', f'“{opts.printer}” saves a file instead of printing on paper. Continue?', parent=win):
             return
-        if app.busy:
-            return messagebox.showinfo('Please wait', 'Another task is still running. Try again in a moment.', parent=win)
         add_to_receipt = bool(add_var.get()) and q.total is not None
         current = station.inbox.get(job.id)
-        if current is None:
+        if current is None or not current.printable:
             win.destroy()
-            return messagebox.showinfo('Print', 'This job was already printed or removed.', parent=app)
-        station.inbox.mark(job.id, 'printing')
+            return messagebox.showinfo('Print', 'This job was already printed, removed or is printing.', parent=app)
         win.destroy()
+        app.status.set(f'Printing {job.name}… you can keep working')
 
-        def work():
-            return print_engine.print_file(current.path, current.kind, current.pages, opts, job_name=f'Café Desk {job.code}')
-
-        def done(result):
+        def finished(result, error):
+            if error:
+                app.status.set(f'Printing failed: {job.name}')
+                messagebox.showerror('Printing failed', f'{job.name}\n\n{error}\n\nThe job is still in the print '
+                                     'queue. Fix the printer, then press Print again.', parent=app)
+                return
             station.inbox.complete(job.id)
             msg = f"Printed {result['printed_pages']} page(s) of {job.name} • file deleted"
             if add_to_receipt and q.rate_name and q.unit_price is not None:
                 if app.add_receipt_line(q.rate_name, format(q.unit_price, '.2f'), q.printed_pages):
                     msg += f' • {currency} {q.total} added to Receipts'
                 else:
-                    msg += ' • add the charge in Receipts manually'
+                    msg += ' • finish the current receipt, then add this charge in Receipts'
             app.status.set(msg)
 
-        def failed(err):
-            station.inbox.mark(job.id, 'failed', err)
-
-        app.job(f'Printing {job.name}…', work, done, error_cb=failed, timeout=900)
+        station.submit_print(current, opts, finished)
 
     btns = ctk.CTkFrame(right, fg_color='transparent')
     btns.pack(anchor='w', pady=(10, 0))
