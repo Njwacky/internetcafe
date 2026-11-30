@@ -386,6 +386,89 @@ class UsbTests(unittest.TestCase):
             inbox.complete(job.id)
             self.assertEqual(src.read_bytes(), data)
 
+    def test_file_type_labels(self):
+        self.assertEqual(usb_drives.file_type('CV.PDF'), ('PDF', 'PDF document', 'pdf'))
+        self.assertEqual(usb_drives.file_type('a.docx')[1:], ('Word document', 'word'))
+        self.assertEqual(usb_drives.file_type('b.xlsx')[2], 'excel')
+        self.assertEqual(usb_drives.file_type('c.jpeg')[0], 'JPG')
+
+    def test_inspect_pdf_gives_pages_thumbnail_and_page_navigation(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / 'Bank statement.pdf'
+            src.write_bytes(make_pdf(3))
+            before = src.read_bytes()
+            info = usb_drives.inspect_file(src)
+            self.assertEqual((info.kind, info.pages, info.page_index, info.problems), ('pdf', 3, 0, []))
+            self.assertIsNotNone(info.thumbnail)
+            self.assertLessEqual(info.thumbnail.width, 280)
+            self.assertLessEqual(info.thumbnail.height, 380)
+            self.assertEqual(usb_drives.inspect_file(src, page_index=99).page_index, 2)
+            self.assertEqual(src.read_bytes(), before)
+
+    def test_inspect_picture(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / 'photo.png'
+            src.write_bytes(make_png((600, 300)))
+            info = usb_drives.inspect_file(src)
+            self.assertEqual((info.kind, info.pages, info.group), ('image', 1, 'image'))
+            self.assertGreater(info.thumbnail.width, info.thumbnail.height)
+
+    def test_inspect_flags_disguised_and_locked_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / 'invoice.pdf'
+            fake.write_bytes(b'MZ\x90\x00' + b'\0' * 200)
+            info = usb_drives.inspect_file(fake)
+            self.assertIsNone(info.kind)
+            self.assertIsNone(info.thumbnail)
+            self.assertIn('not really a PDF', info.problems[0])
+            big = Path(d) / 'big.pdf'
+            big.write_bytes(make_pdf(1))
+            self.assertIn('Too large', usb_drives.inspect_file(big, max_print_bytes=10).problems[0])
+            from pypdf import PdfReader, PdfWriter
+            w = PdfWriter()
+            w.append(PdfReader(io.BytesIO(make_pdf(1))))
+            w.encrypt('secret')
+            locked = Path(d) / 'locked.pdf'
+            with open(locked, 'wb') as fh:
+                w.write(fh)
+            self.assertIn('Password', usb_drives.inspect_file(locked).problems[0])
+            gone = usb_drives.inspect_file(Path(d) / 'removed.pdf')
+            self.assertIn('USB drive removed', gone.problems[0])
+
+    def test_inspect_word_document_shows_text(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / 'Letter.docx'
+            with zipfile.ZipFile(src, 'w') as zf:
+                zf.writestr('[Content_Types].xml', '<Types/>')
+                zf.writestr('word/document.xml', '<w:document><w:body><w:p><w:r><w:t>Dear Sir &amp; Madam</w:t></w:r></w:p>'
+                                                 '<w:p><w:r><w:t>I am applying</w:t></w:r></w:p></w:body></w:document>')
+            with mock.patch.object(pe, 'find_libreoffice', return_value=None):
+                info = usb_drives.inspect_file(src)
+            self.assertEqual((info.kind, info.group), ('office', 'word'))
+            self.assertEqual(info.snippet, 'Dear Sir & Madam\nI am applying')
+            self.assertIn('LibreOffice', info.problems[0])
+
+    def test_pdfium_renders_are_serialised(self):
+        import threading
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / 'a.pdf'
+            src.write_bytes(make_pdf(4))
+            errors = []
+
+            def worker():
+                try:
+                    for _ in range(3):
+                        list(pe.render_pages(src, 'pdf', [0, 1, 2, 3], dpi=20))
+                except Exception as exc:
+                    errors.append(exc)
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(30)
+            self.assertEqual(errors, [])
+
     def test_human_size(self):
         self.assertEqual(usb_drives.human_size(512), '512 B')
         self.assertEqual(usb_drives.human_size(1536), '1.5 KB')
