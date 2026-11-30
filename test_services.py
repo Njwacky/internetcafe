@@ -1994,11 +1994,16 @@ class ButtonLayoutTests(unittest.TestCase):
         for fragment in (
             "'Copy',lambda:copy_val(mid_val,'Machine ID'),ghost=True",
             "'Copy email',lambda:copy_val(services.DEVELOPER_EMAIL,'Email address'),ghost=True",
-            "'Copy link',lambda:copy_val(services.DEVELOPER_GITHUB_URL,'GitHub profile URL'),ghost=True",
-            "'Copy link',lambda:copy_val(services.DEVELOPER_REPO_URL,'Repository URL'),ghost=True",
             "'Copy number',lambda:copy_val('0722279505','WhatsApp number'),ghost=True",
         ):
             self.assertIn(fragment, src, f'copy action should be a ghost button: {fragment[:50]}')
+
+    def test_about_screen_has_no_github_links(self):
+        src = (self.repo / 'app.py').read_text(encoding='utf-8')
+        start = src.index('    def about_screen(self):')
+        about = src[start:src.index('\n    def ', start + 10)]
+        for banned in ('GitHub', 'GITHUB', 'DEVELOPER_GITHUB_URL', 'DEVELOPER_REPO_URL', 'github.com'):
+            self.assertNotIn(banned, about)
 
 
 class LoginPrivacyTests(unittest.TestCase):
