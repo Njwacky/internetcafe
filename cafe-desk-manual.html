@@ -635,7 +635,7 @@
       color: var(--muted);
     }
 
-    /* FAQ / Owner Cheat Sheet */
+    /* FAQ / Admin Cheat Sheet */
     .faq-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
@@ -966,7 +966,7 @@ A4 Photo Sheet | 25.00</pre>
               <li><strong>Merge PDFs:</strong> Combine CVs, IDs &amp; certificates in custom order (with Clear all).</li>
               <li><strong>Preview &amp; select pages:</strong> View page thumbnails (6 at a time), zoom in, Select all / Invert, and tick pages to extract.</li>
               <li><strong>Split every page:</strong> Save each page as its own PDF safely.</li>
-              <li><strong>Remove PDF password (Paid Add-on):</strong> Locked per computer (<code>Machine ID</code>) until approved by the owner with a <code>CDADD1...</code> add-on key. Unlocks bank statements &amp; payslips cleanly!</li>
+              <li><strong>Remove PDF password (Paid Add-on):</strong> Locked per computer (<code>Machine ID</code>) until approved by the admin with a <code>CDADD1...</code> add-on key. Unlocks bank statements &amp; payslips cleanly!</li>
             </ul>
           </article>
 
@@ -1182,11 +1182,11 @@ A4 Photo Sheet | 25.00</pre>
         </div>
       </section>
 
-      <!-- PART 6: OWNER CHEAT SHEET & FAQ -->
+      <!-- PART 6: ADMIN CHEAT SHEET & FAQ -->
       <section class="section-block" id="part-6">
         <div class="section-header">
           <span class="part-tag">Part 6</span>
-          <h2>Owner Cheat Sheet — Licensing, Renewals &amp; PC Performance FAQ</h2>
+          <h2>Admin Cheat Sheet — Licensing, Renewals &amp; PC Performance FAQ</h2>
         </div>
 
         <div class="faq-grid">
@@ -1206,7 +1206,7 @@ A4 Photo Sheet | 25.00</pre>
           </div>
 
           <div class="faq-card">
-            <h4>How do I generate keys as the Owner?</h4>
+            <h4>How do I generate keys as the Admin?</h4>
             <p>Run <code>python admin_keygen.py --init-keys --apply-public-key</code> <strong>once</strong> on your own laptop before building your customer <code>.exe</code>. To approve the paid <strong>PDF Password Remover</strong> add-on for a customer’s Machine ID, run <code>python admin_keygen.py --addon pdf_unlock -m CD-XXXX-XXXX-XXXX -c "Shop Name"</code> (or choose option <code>[2]</code> in interactive mode). Never copy <code>admin_keygen.py</code> or <code>owner-keys/</code> onto customer USB sticks!</p>
           </div>
         </div>

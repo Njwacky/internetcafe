@@ -252,7 +252,7 @@ class CafeDesk(ctk.CTk):
         self._licence_revoked=True
         try:
             self.lock_staff()
-            self.status.set('License access paused by the owner • the workspace is locked')
+            self.status.set('License access paused by the admin • the workspace is locked')
         except tk.TclError:
             # The shell is already gone: enforce by force-closing.
             self.close_app(force=True)
@@ -271,9 +271,9 @@ class CafeDesk(ctk.CTk):
             dlg.protocol('WM_DELETE_WINDOW',lambda:None)
             box=ctk.CTkFrame(dlg,fg_color=WHITE,corner_radius=14)
             box.pack(fill='both',expand=True,padx=24,pady=24)
-            label(box,'This computer’s Café Desk licence was paused by the owner.',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,8))
+            label(box,'This computer’s Café Desk licence was paused by the admin.',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,8))
             detail='\n\n'.join(str(r) for r in (reasons or []) if str(r).strip())
-            label(box,(detail+'\n\n' if detail else '')+'The workspace is locked and the app cannot be used with this licence. Quit Café Desk; contact the owner to request approval again.',size=12,color=MUTED,wraplength=560,justify='left').pack(anchor='w',padx=20,pady=(0,16))
+            label(box,(detail+'\n\n' if detail else '')+'The workspace is locked and the app cannot be used with this licence. Quit Café Desk; contact the Café Desk team to request approval again.',size=12,color=MUTED,wraplength=560,justify='left').pack(anchor='w',padx=20,pady=(0,16))
             button(box,'Quit Café Desk',lambda:self.close_app(force=True),fg_color=RED).pack(anchor='w',padx=20,pady=(0,20))
         except tk.TclError:
             # No display available (or the shell is already gone): enforce by force-closing.
@@ -379,7 +379,7 @@ class CafeDesk(ctk.CTk):
         sh_in.insert(0,mp_cfg.get('shop_id') or lic_cur.get('shop_id') or '')
         sh_in.pack(fill='x')
 
-        label(mp_box,'Shop City / Suburb / Branch Area (optional — shown on Owner Cloud Analytics)',size=11,bold=True,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
+        label(mp_box,'Shop City / Suburb / Branch Area (optional — shown on Admin Cloud Analytics)',size=11,bold=True,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
         city_in=entry(mp_box,'e.g. Benoni, Gauteng  or  Johannesburg CBD')
         if mp_cfg.get('city_label'): city_in.insert(0,mp_cfg['city_label'])
         city_in.pack(fill='x',padx=20,pady=(0,10))
@@ -723,8 +723,8 @@ class CafeDesk(ctk.CTk):
         revoked=result.get('revoked') or []
         activated=result.get('activated') or []
         if revoked:
-            self.status.set('License access paused by the owner • contact support if unexpected')
-            messagebox.showwarning('Café Desk access paused', 'This computer’s license was paused. Contact the Café Desk owner to request approval again.\n\n'+'\n'.join(result.get('revocation_reasons') or []),parent=self)
+            self.status.set('License access paused by the admin • contact support if unexpected')
+            messagebox.showwarning('Café Desk access paused', 'This computer’s license was paused. Contact the Café Desk team to request approval again.\n\n'+'\n'.join(result.get('revocation_reasons') or []),parent=self)
             if license_guard.is_license_required() and not license_guard.current_license_status().get('valid'):
                 self._enforce_licence_revocation(result.get('revocation_reasons') or [])
         elif activated:
@@ -896,9 +896,9 @@ class CafeDesk(ctk.CTk):
         if not str(target_res.get('signature') or '').strip() and not str(target_res.get('portable_signature') or '').strip():
             return messagebox.showwarning(
                 'Update Not Signed',
-                f'Version {ver} is published but is NOT signed by the owner.\n\n'
+                f'Version {ver} is published but is NOT signed by the Café Desk team.\n\n'
                 'For safety Café Desk will not apply an unverified update. '
-                'Ask the owner to publish a signed release, then check again.',
+                'Ask the Café Desk team to publish a signed release, then check again.',
                 parent=self,
             )
         if mode=='source':
@@ -913,8 +913,8 @@ class CafeDesk(ctk.CTk):
         except app_updater.UnsignedUpdateError:
             return messagebox.showwarning(
                 'Update Not Signed',
-                f'Version {ver} is published without an owner signature for this edition.\n\n'
-                'Ask the owner to publish a signed release, then check again.',
+                f'Version {ver} is published without an official Café Desk signature for this edition.\n\n'
+                'Ask the Café Desk team to publish a signed release, then check again.',
                 parent=self,
             )
         except Exception as exc:
@@ -957,7 +957,7 @@ class CafeDesk(ctk.CTk):
             self._update_progress_mode='determinate'
             self.update_progress_percent.set('100%')
             self.update_progress_text.set('Download verified • preparing restart…')
-            self.status.set(f'Owner signature & SHA-256 verified for v{prepared.version} • restarting Café Desk…')
+            self.status.set(f'Release signature & SHA-256 verified for v{prepared.version} • restarting Café Desk…')
             if not self._apply_prepared_update_and_restart(prepared):
                 self._hide_update_progress()
         def _stage_failed(error):
@@ -1072,7 +1072,7 @@ class CafeDesk(ctk.CTk):
             'Help & privacy':'Read the quick steps below, use the direct link to download Tesseract OCR, or delete a selected customer file (staff).',
             'About & contact':'View Café Desk version details, developer contact email, and GitHub links — click to open or copy.',
             'Price list':'Search the read-only price list. Staff add prices and units in PIN-protected Price settings.',
-            'PDF tools':'Add PDFs, arrange them, then merge and save. Extract or split pages, or unlock password-protected PDFs (paid Machine-ID add-on with owner approval).',
+            'PDF tools':'Add PDFs, arrange them, then merge and save. Extract or split pages, or unlock password-protected PDFs (paid Machine-ID add-on with admin approval).',
             'Bluetooth files':'On Windows, pair the phone in Bluetooth settings, open the Windows Bluetooth transfer window, and choose Receive files. After saving, select the file to use it in Café Desk.' ,
             'Scan & images':'On Windows, find and select a WIA scanner, then scan each page in the app and save a PDF. Preview selected images and recognise English text with OCR (direct Tesseract download link is in Help & privacy).',
             'A4 picture sheets':'Add images, choose a layout, move and resize in Free layout, then save a PDF or project. Print PDFs at actual size.',
@@ -1102,7 +1102,7 @@ class CafeDesk(ctk.CTk):
         if not license_guard.is_demo_public_key_active():
             return
         note=card(self.body);note.pack(fill='x',pady=(0,10))
-        label(note,'Owner notice  •  preview build',size=11,bold=True,color='#FFDBA2').pack(anchor='w',padx=18,pady=(14,3))
+        label(note,'Admin notice  •  preview build',size=11,bold=True,color='#FFDBA2').pack(anchor='w',padx=18,pady=(14,3))
         label(note,license_guard.OWNER_BUILD_NOTE,size=12,color=MUTED,wraplength=740,justify='left').pack(anchor='w',padx=18,pady=(0,6))
         label(note,license_guard.demo_key_warning() or '',size=11,color=MUTED,wraplength=740,justify='left').pack(anchor='w',padx=18,pady=(0,8))
         steps='   →   '.join(f'{title}: {cmd}' for title,cmd in license_guard.OWNER_BUILD_FIX_STEPS)
@@ -1181,7 +1181,7 @@ class CafeDesk(ctk.CTk):
         label(upd_box,'In-App Updates & Online Key Sync',size=16,bold=True,color=LIME).pack(anchor='w',padx=20,pady=(18,4))
         label(
             upd_box,
-            f'Current installed version: v{APP_BUILD}. Updates download in the background, verify the owner Ed25519 signature and SHA-256 checksum, apply in-place, and reopen Café Desk automatically — no separate app download or reinstall needed. Your license, PIN, price list, and sales history stay untouched.',
+            f'Current installed version: v{APP_BUILD}. Updates download in the background, verify the official Ed25519 signature and SHA-256 checksum, apply in-place, and reopen Café Desk automatically — no separate app download or reinstall needed. Your license, PIN, price list, and sales history stay untouched.',
             size=12,color=MUTED,wraplength=740,justify='left',
         ).pack(anchor='w',padx=20,pady=(0,12))
 
@@ -1196,7 +1196,7 @@ class CafeDesk(ctk.CTk):
                     check_updates_button.configure(text=f'Update to v{ver} Now' if ver else 'Update In-App Now')
             elif available:
                 cur_mode=app_updater.detect_install_mode()
-                sub='source checkout' if cur_mode=='source' else 'awaiting owner signature'
+                sub='source checkout' if cur_mode=='source' else 'awaiting release signature'
                 update_dot.configure(text=f'● v{ver} available ({sub})' if ver else f'● Update available ({sub})')
                 update_dot.pack(side='left',before=check_updates_button,padx=(0,10))
                 if check_updates_button.winfo_exists():
@@ -1306,7 +1306,7 @@ class CafeDesk(ctk.CTk):
             note.pack(fill='x',padx=20,pady=(0,14))
             nrow=ctk.CTkFrame(note,fg_color='transparent');nrow.pack(fill='x',padx=14,pady=(10,10))
             label(nrow,'About this build',size=12,bold=True,color=INK).pack(side='left',padx=(0,8))
-            label(nrow,'preview / owner build',size=11,color=MUTED).pack(side='left')
+            label(nrow,'preview / admin build',size=11,color=MUTED).pack(side='left')
             body=ctk.CTkFrame(note,fg_color='transparent')
             detail_open={'v':False}
             def toggle_note():
@@ -1384,7 +1384,7 @@ class CafeDesk(ctk.CTk):
             a_txt=f"ACTIVE  •  Approved until {addon_info['expires_at']} ({addon_info['days_remaining']} days remaining)"
             a_col=LIME
         else:
-            a_txt='LOCKED  •  Requires owner approval & Paid Add-on Key (CDADD1...) for this Machine ID'
+            a_txt='LOCKED  •  Requires admin approval & Paid Add-on Key (CDADD1...) for this Machine ID'
             a_col=MUTED
         label(arow,a_txt,size=12,bold=True,color=a_col).pack(side='left',fill='x',expand=True,anchor='w')
         button(arow,'Enter / Renew PDF Unlock Key',lambda:license_ui.open_addon_modal(self,on_updated=lambda _info:self.show('About & contact')),secondary=bool(addon_info.get('valid')),fg_color=SOFT if addon_info.get('valid') else LIME,hover_color='#40506D' if addon_info.get('valid') else '#A9EB65',text_color='#E1E8F6' if addon_info.get('valid') else '#142018').pack(side='right')
@@ -2184,8 +2184,8 @@ class CafeDesk(ctk.CTk):
             button(urow2,'Unlock & save PDF',lambda:run_unlock(False),fg_color=LIME,hover_color='#A9EB65',text_color='#142018').pack(side='left',padx=(0,BTN_PADX))
             button(urow2,'＋ Unlock to merge',lambda:run_unlock(True),secondary=True).pack(side='left')
         else:
-            label(uhead,'PAID ADD-ON  •  OWNER APPROVAL REQUIRED',size=11,bold=True,color='#FFDBA2').pack(side='right')
-            label(ubox,'Disable and strip passwords from customer PDFs (bank statements, payslips, e-statements & restricted PDFs) so they print and merge cleanly.\nThis is a paid add-on locked per computer — send this PC’s Machine ID to the owner for approval and paste your Paid Add-on Key (CDADD1...).',size=12,color=MUTED,wraplength=730,justify='left').pack(anchor='w',padx=20,pady=(0,12))
+            label(uhead,'PAID ADD-ON  •  ADMIN APPROVAL REQUIRED',size=11,bold=True,color='#FFDBA2').pack(side='right')
+            label(ubox,'Disable and strip passwords from customer PDFs (bank statements, payslips, e-statements & restricted PDFs) so they print and merge cleanly.\nThis is a paid add-on locked per computer — send this PC’s Machine ID to the Café Desk team for approval and paste your Paid Add-on Key (CDADD1...).',size=12,color=MUTED,wraplength=730,justify='left').pack(anchor='w',padx=20,pady=(0,12))
             lock_row=ctk.CTkFrame(ubox,fg_color='#131B2A',corner_radius=10,border_width=1,border_color=BORDER); lock_row.pack(fill='x',padx=20,pady=(0,18))
             label(lock_row,f'Machine ID:  {mid_now}',size=13,bold=True,color=LIME).pack(side='left',padx=14,pady=12)
             button(lock_row,'Activate Paid Add-on Key',lambda:license_ui.open_addon_modal(self,on_updated=lambda _i:self.show('PDF tools')),fg_color=LIME,hover_color='#A9EB65',text_color='#142018').pack(side='right',padx=12,pady=10)
@@ -2194,7 +2194,7 @@ class CafeDesk(ctk.CTk):
                     services.open_external_url(services.whatsapp_chat_url(f'Hi, I would like to pay for and activate the PDF Password Remover add-on for Machine ID: {mid_now}'))
                 except ValueError as exc:
                     messagebox.showerror('Could not open WhatsApp',str(exc),parent=self)
-            button(lock_row,'Request Owner Approval',ask_owner_wa,secondary=True,width=210).pack(side='right',padx=(0,BTN_PADX),pady=10)
+            button(lock_row,'Request Admin Approval',ask_owner_wa,secondary=True,width=210).pack(side='right',padx=(0,BTN_PADX),pady=10)
     def extract(self,spec):
         src=self.split_source
         if not src: return messagebox.showinfo('Select a PDF','Choose a PDF first.',parent=self)

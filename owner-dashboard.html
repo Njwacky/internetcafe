@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Café Desk">
 <meta name="mobile-web-app-capable" content="yes">
-<title>Café Desk — Owner Cloud Console</title>
+<title>Café Desk — Admin Cloud Console</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/assets/pwa/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="/assets/pwa/apple-touch-icon.png">
@@ -352,7 +352,7 @@
 <!-- ==================== BOOT ==================== -->
 <div id="bootScreen">
   <div class="boot-ring"></div>
-  <div style="font-size:12.5px;color:#64799a;font-weight:600;letter-spacing:.02em">Securing owner session…</div>
+  <div style="font-size:12.5px;color:#64799a;font-weight:600;letter-spacing:.02em">Securing admin session…</div>
 </div>
 
 <!-- ==================== AUTH ==================== -->
@@ -403,7 +403,7 @@
 
     <div id="mfaEnrollSection" class="hidden">
       <h2>Set up authenticator (2FA)</h2>
-      <p class="lead">Owner operations require server-enforced two-factor authentication (AAL2). Scan this QR code in Google Authenticator, 1Password, Authy, or Microsoft Authenticator, then enter the 6-digit code.</p>
+      <p class="lead">Admin operations require server-enforced two-factor authentication (AAL2). Scan this QR code in Google Authenticator, 1Password, Authy, or Microsoft Authenticator, then enter the 6-digit code.</p>
       <div style="text-align:center;margin:10px 0 12px">
         <img id="mfaQrImg" alt="Authenticator QR code" style="width:176px;height:176px;background:#fff;padding:8px;border-radius:12px;display:inline-block">
       </div>
@@ -430,7 +430,7 @@
       <div class="brand-mark">C</div>
       <div>
         <div class="brand-name">Café Desk</div>
-        <div class="brand-sub">Owner Console</div>
+        <div class="brand-sub">Admin Console</div>
       </div>
     </div>
 
@@ -480,7 +480,7 @@
     <div class="owner-chip">
       <div class="avatar" id="avatarInitial">N</div>
       <div class="owner-meta">
-        <div class="n" id="ownerName">Owner</div>
+        <div class="n" id="ownerName">Admin</div>
         <div class="e" id="ownerEmailSide">—</div>
       </div>
       <button class="icon-btn" title="Two-factor security (AAL2)" onclick="openMfaModal()">
@@ -749,7 +749,7 @@
           <div class="card-h">
             <div>
               <h3>Register shop cloud sync</h3>
-              <div class="sub">Owner-register the Shop ID before a shop can initialize cloud prices. The passcode is hashed in this browser; only the hash is sent to Supabase.</div>
+              <div class="sub">Admin-register the Shop ID before a shop can initialize cloud prices. The passcode is hashed in this browser; only the hash is sent to Supabase.</div>
             </div>
           </div>
           <div class="grid g-3" style="gap:12px">
@@ -1003,7 +1003,7 @@
 <div id="pwdModal" class="modal hidden" onclick="if(event.target===this)closeModal('pwdModal')">
   <div class="modal-card" style="max-width:430px">
     <div class="modal-head">
-      <div><h3>Set owner password</h3><p>Sign in in one tap from your phone or laptop.</p></div>
+      <div><h3>Set admin password</h3><p>Sign in in one tap from your phone or laptop.</p></div>
       <button class="icon-btn" onclick="closeModal('pwdModal')" aria-label="Close">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
       </button>
@@ -1231,12 +1231,12 @@ function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
 async function saveOwnerPassword() {
   const pwd = $("#newOwnerPwd").value;
   if (!pwd || pwd.length < 8) return toast("Use at least 8 characters.", "err");
-  try { await ensureFreshOwnerStepUp("change the owner password"); } catch (err) { return toast(err.message, "err"); }
+  try { await ensureFreshOwnerStepUp("change the admin password"); } catch (err) { return toast(err.message, "err"); }
   const { error } = await sb.auth.updateUser({ password: pwd });
   if (error) return toast(error.message, "err");
   closeModal("pwdModal");
   $("#newOwnerPwd").value = "";
-  toast("Owner password saved. You can now sign in with email + password.");
+  toast("Admin password saved. You can now sign in with email + password.");
 }
 
 /* ---------------- MFA (AAL2) enrollment & step-up ---------------- */
@@ -1412,7 +1412,7 @@ async function ensureOwnerAal2Session() {
       const info = await inspectOwnerMfaState(session);
       await showMfaGate(info);
     } catch (_) {}
-    throw new Error("Verify your 6-digit MFA authenticator code (AAL2) before running owner operations.");
+    throw new Error("Verify your 6-digit MFA authenticator code (AAL2) before running admin operations.");
   }
   if (typeof window.CafeDeskOwner.parseJwtMfaTimestampMs === "function") {
     const jwtMfaTs = window.CafeDeskOwner.parseJwtMfaTimestampMs(session.access_token);
@@ -1534,7 +1534,7 @@ async function callOwnerAdmin(payload) {
     if (json.code === "MFA_REQUIRED") {
       try { await showMfaGate(await inspectOwnerMfaState(session)); } catch (_) {}
     }
-    throw new Error(json.error || "Owner API request failed.");
+    throw new Error(json.error || "Admin API request failed.");
   }
   return json;
 }
@@ -2634,7 +2634,7 @@ async function publishReleaseNow() {
       release_notes,
       mandatory: false,
     });
-    toast(`Published owner-signed Café Desk v${version} — every shop can update directly inside the app.`);
+    toast(`Published admin-signed Café Desk v${version} — every shop can update directly inside the app.`);
     await refreshAll();
   } catch (err) {
     toast(err.message, "err");
@@ -2756,7 +2756,7 @@ function renderDownloadHub() {
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.6"/><path d="M10.5 18.5h3"/></svg>
         </div>
         <div>
-          <div class="nm">Owner console on this device</div>
+          <div class="nm">Admin console on this device</div>
           <div class="ds">Install it like a normal app — home screen on phone, desktop shortcut on laptop</div>
         </div>
       </div>
@@ -2885,7 +2885,7 @@ async function applySession(session) {
   $("#bootScreen").classList.remove("hidden");
 
   state.email = session.user.email || "";
-  const name = (state.email.split("@")[0] || "Owner").replace(/[._-]+/g, " ");
+  const name = (state.email.split("@")[0] || "Admin").replace(/[._-]+/g, " ");
   const pretty = name.charAt(0).toUpperCase() + name.slice(1);
   $("#ownerName").textContent = pretty;
   $("#ownerEmailSide").textContent = state.email;

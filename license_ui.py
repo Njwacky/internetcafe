@@ -52,7 +52,7 @@ def open_license_request(parent, machine_id=None):
     dlg.grab_set()
     mid = machine_id or license_guard.get_machine_id()
     _lbl(dlg, 'Request a license online', size=20, bold=True).pack(anchor='w', padx=24, pady=(22, 8))
-    _lbl(dlg, f'Machine ID: {mid}\nYour details will be sent to the Café Desk owner.',
+    _lbl(dlg, f'Machine ID: {mid}\nYour details will be sent to the Café Desk team.',
          size=12, color=MUTED, justify='left').pack(anchor='w', padx=24, pady=(0, 12))
     fields = {}
     for key, caption in (('name', 'Your name'), ('company', 'Company / shop name'), ('phone', 'Phone number')):
@@ -68,7 +68,7 @@ def open_license_request(parent, machine_id=None):
             messagebox.showerror('Request not sent', str(exc), parent=dlg)
             send.configure(state='normal')
             return
-        messagebox.showinfo('Request sent', 'Your request was sent to the owner. Once approved, use Check online approval.', parent=dlg)
+        messagebox.showinfo('Request sent', 'Your request was sent to the Café Desk team. Once approved, use Check online approval.', parent=dlg)
         dlg.destroy()
     send = _btn(dlg, 'Send request', submit)
     send.pack(anchor='w', padx=24, pady=18)
@@ -101,7 +101,7 @@ class ActivationWindow(ctk.CTk):
         _lbl(
             outer,
             'One activation key unlocks Café Desk on this PC for a full year. '
-            'Send the Machine ID below to the owner, then paste the key you receive.',
+            'Send the Machine ID below to the Café Desk team, then paste the key you receive.',
             size=13, color=MUTED, wraplength=650, justify='left',
         ).pack(anchor='w', padx=28, pady=(0, 14))
 
@@ -118,7 +118,7 @@ class ActivationWindow(ctk.CTk):
         head1.pack(fill='x', padx=18, pady=(14, 2))
         ctk.CTkLabel(head1, text=' 1 ', fg_color=LIME, corner_radius=20, text_color='#142018',
                      font=ctk.CTkFont(family=FONT, size=11, weight='bold')).pack(side='left', padx=(0, 10))
-        _lbl(head1, 'Send your Machine ID to the owner', size=13, bold=True).pack(side='left')
+        _lbl(head1, 'Send your Machine ID to the Café Desk team', size=13, bold=True).pack(side='left')
         _lbl(
             step1,
             'This ID is tied to this computer\'s hardware. It contains no customer data.',
@@ -159,7 +159,7 @@ class ActivationWindow(ctk.CTk):
         _btn(mid_row, 'Copy ID', copy_mid, fg_color=LIME, hover_color='#A9EB65', text_color='#142018', width=110).pack(
             side='left', padx=(0, 8)
         )
-        _btn(mid_row, 'WhatsApp the owner', whatsapp_mid, fg_color='#25D366', hover_color='#1EBE5D',
+        _btn(mid_row, 'WhatsApp the team', whatsapp_mid, fg_color='#25D366', hover_color='#1EBE5D',
              text_color='#0B1F13', width=180).pack(side='left')
 
         _btn(mid_row, 'Request online', lambda: open_license_request(self, self.machine_id), secondary=True, width=145).pack(side='left', padx=(8, 0))
@@ -216,7 +216,7 @@ class ActivationWindow(ctk.CTk):
             if not cloud_sync.is_supabase_configured(cfg):
                 messagebox.showinfo(
                     'Online approval is not set up yet',
-                    'Paste your CDLIC1 key above instead, or ask the owner to enable online approval.',
+                    'Paste your CDLIC1 key above instead, or ask the Café Desk team to enable online approval.',
                     parent=self,
                 )
                 return
@@ -237,13 +237,13 @@ class ActivationWindow(ctk.CTk):
                 self.destroy()
             elif res.get('revoked'):
                 messagebox.showwarning('License paused',
-                    'This license has been paused. Contact the Café Desk owner to request approval again.\n\n' +
+                    'This license has been paused. Contact the Café Desk team to request approval again.\n\n' +
                     '\n'.join(res.get('revocation_reasons') or []), parent=self)
             else:
                 messagebox.showinfo(
                     'Nothing approved yet',
                     f'No active online licence was found for Machine ID {self.machine_id}.\n\n'
-                    'Send your Machine ID to the owner first, then try again.',
+                    'Send your Machine ID to the Café Desk team first, then try again.',
                     parent=self,
                 )
 
@@ -392,7 +392,7 @@ def open_addon_modal(
     box = ctk.CTkFrame(dlg, fg_color=WHITE, corner_radius=16, border_width=1, border_color=BORDER)
     box.pack(fill='both', expand=True, padx=22, pady=20)
 
-    _lbl(box, 'PAID ADD-ON  •  OWNER APPROVAL REQUIRED PER COMPUTER', size=10, bold=True, color='#FFDBA2').pack(
+    _lbl(box, 'PAID ADD-ON  •  ADMIN APPROVAL REQUIRED PER COMPUTER', size=10, bold=True, color='#FFDBA2').pack(
         anchor='w', padx=20, pady=(18, 3)
     )
     _lbl(box, f'Unlock {feature_title} on This Computer', size=19, bold=True).pack(
@@ -400,7 +400,7 @@ def open_addon_modal(
     )
     _lbl(
         box,
-        'This paid function requires owner approval and a Paid Add-on Key (CDADD1...) signed specifically '
+        'This paid function requires admin approval and a Paid Add-on Key (CDADD1...) signed specifically '
         'for this computer\'s Machine ID. A key from another PC will not work.',
         size=12, color=MUTED, wraplength=600, justify='left',
     ).pack(anchor='w', padx=20, pady=(0, 12))
@@ -408,7 +408,7 @@ def open_addon_modal(
     # Step 1: Send Machine ID to Owner for approval & payment
     step1 = ctk.CTkFrame(box, fg_color='#131B2A', corner_radius=12, border_width=1, border_color=BORDER)
     step1.pack(fill='x', padx=20, pady=(0, 12))
-    _lbl(step1, 'STEP 1 — REQUEST OWNER APPROVAL WITH THIS MACHINE ID', size=10, bold=True, color=LIME).pack(
+    _lbl(step1, 'STEP 1 — REQUEST ADMIN APPROVAL WITH THIS MACHINE ID', size=10, bold=True, color=LIME).pack(
         anchor='w', padx=14, pady=(10, 4)
     )
     mid_row = ctk.CTkFrame(step1, fg_color='transparent')
@@ -427,7 +427,7 @@ def open_addon_modal(
         dlg.update_idletasks()
         messagebox.showinfo(
             'Machine ID copied',
-            f'Copied Machine ID:\n{mid}\n\nSend this ID to the owner via WhatsApp ({services.DEVELOPER_WHATSAPP_LOCAL}) or email ({services.DEVELOPER_EMAIL}) to purchase & activate {feature_title}.',
+            f'Copied Machine ID:\n{mid}\n\nSend this ID to the Café Desk team via WhatsApp ({services.DEVELOPER_WHATSAPP_LOCAL}) or email ({services.DEVELOPER_EMAIL}) to purchase & activate {feature_title}.',
             parent=dlg,
         )
 
@@ -448,7 +448,7 @@ def open_addon_modal(
     ).pack(side='left')
     _lbl(
         step1,
-        f'Owner WhatsApp: {services.DEVELOPER_WHATSAPP_LOCAL}   •   Email: {services.DEVELOPER_EMAIL}',
+        f'Team WhatsApp: {services.DEVELOPER_WHATSAPP_LOCAL}   •   Email: {services.DEVELOPER_EMAIL}',
         size=11, color=MUTED,
     ).pack(anchor='w', padx=14, pady=(0, 10))
 
@@ -520,7 +520,7 @@ def open_addon_modal(
         if st.get('valid'):
             messagebox.showinfo(
                 f'{feature_title} Unlocked Online!',
-                f'{feature_title} was approved by the owner and activated automatically until {st.get("expires_at")}.',
+                f'{feature_title} was approved by the admin and activated automatically until {st.get("expires_at")}.',
                 parent=dlg,
             )
             dlg.destroy()

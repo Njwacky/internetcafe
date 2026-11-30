@@ -21,7 +21,7 @@
      anything is wrong with this copy.
   3. Cafe Desk opens the "Activate this computer" screen and
      shows a Machine ID like CD-1A2B-3C4D-5E6F.
-  4. Copy that ID and send it to the owner on WhatsApp
+  4. Copy that ID and send it to the Café Desk team on WhatsApp
      (072 227 9505). You will receive a 1-year activation key.
   5. Paste the key into Cafe Desk and click
      "Activate this computer". Done - the workspace unlocks.

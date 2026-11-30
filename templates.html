@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#fbfaf7">
 <title>Café Desk — Templates for CVs, cards, forms &amp; collages</title>
-<meta name="description" content="Browse the live Café Desk template gallery — CVs, business cards, forms and collages. New templates appear here automatically as soon as the owner publishes them. Download Café Desk for Windows to use them in the app.">
+<meta name="description" content="Browse the live Café Desk template gallery — CVs, business cards, forms and collages. New templates appear here automatically as soon as the Café Desk team publishes them. Download Café Desk for Windows to use them in the app.">
 <meta property="og:title" content="Café Desk — Templates">
 <meta property="og:description" content="Live gallery of downloadable Café Desk templates. Add a row in Supabase and it appears here and in the app — no code change needed.">
 <meta property="og:type" content="website">
@@ -285,7 +285,7 @@
     <div class="hero-center">
       <span class="eyebrow"><i class="dot"></i> Online templates · Live gallery</span>
       <h1>Templates your café can use <em>today</em>.</h1>
-      <p class="lede">CVs, business cards, forms and collages — published by the owner and downloaded straight into Café Desk. This page reads the same live catalogue as the app, so a new template appears here the moment it is published. No code change, ever.</p>
+      <p class="lede">CVs, business cards, forms and collages — published by the Café Desk team and downloaded straight into Café Desk. This page reads the same live catalogue as the app, so a new template appears here the moment it is published. No code change, ever.</p>
 
       <div class="hero-cta">
         <a class="btn btn-primary" href="/">
@@ -339,7 +339,7 @@
 
       <div class="empty" id="empty" hidden>
         <h3 id="emptyTitle">No templates published yet</h3>
-        <p id="emptyText">When the owner publishes a template in the dashboard, it shows up here and in Café Desk automatically — nothing to code, nothing to redeploy.</p>
+        <p id="emptyText">When the admin publishes a template in the dashboard, it shows up here and in Café Desk automatically — nothing to code, nothing to redeploy.</p>
         <div class="row-cta">
           <a class="btn btn-primary btn-sm" href="/">Download Café Desk</a>
           <button class="btn btn-secondary btn-sm" type="button" id="emptyRetry">Try again</button>
@@ -379,7 +379,7 @@
 
       <div class="note">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>
-        <div><b>Shop owner?</b> To add a template, open the <a href="/dashboard" style="color:var(--green);font-weight:700;text-decoration:underline;text-underline-offset:2px">owner dashboard → Online templates</a>, fill in the slug, name and JSON definition, and publish. It appears on this page and in every Café Desk PC automatically. Only active templates are public — hidden ones stay private.</div>
+        <div><b>Admin?</b> To add a template, open the <a href="/dashboard" style="color:var(--green);font-weight:700;text-decoration:underline;text-underline-offset:2px">admin dashboard → Online templates</a>, fill in the slug, name and JSON definition, and publish. It appears on this page and in every Café Desk PC automatically. Only active templates are public — hidden ones stay private.</div>
       </div>
     </div>
   </section>
@@ -661,7 +661,7 @@ function render() {
     emptyEl.hidden = false;
     document.getElementById("emptyTitle").textContent = "No templates published yet";
     document.getElementById("emptyText").textContent =
-      "When the owner publishes a template in the dashboard, it shows up here and in Café Desk automatically — nothing to code, nothing to redeploy.";
+      "When the admin publishes a template in the dashboard, it shows up here and in Café Desk automatically — nothing to code, nothing to redeploy.";
     setStatus("The catalogue is empty right now. Check back soon.");
     return;
   }
@@ -670,7 +670,7 @@ function render() {
     emptyEl.hidden = false;
     document.getElementById("emptyTitle").textContent = "Nothing matches your filter";
     document.getElementById("emptyText").textContent =
-      "Try a different category or clear the search. New templates are added by the owner in the dashboard and appear here automatically.";
+      "Try a different category or clear the search. New templates are added by the admin in the dashboard and appear here automatically.";
     setStatus("No templates match the current filter.");
     return;
   }

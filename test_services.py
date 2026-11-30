@@ -1546,7 +1546,7 @@ class DiagnosticRemediationTests(unittest.TestCase):
                 # 2. Unsigned releases are refused before any download happens (fail closed).
                 #    This is what stops a leaked/compromised public anon key from pushing an exe.
                 with mock.patch('urllib.request.urlopen',return_value=_FakeHTTPResp(fake_exe_bytes)) as urlopen_mock:
-                    with self.assertRaisesRegex(ValueError,'not signed by the owner'):
+                    with self.assertRaisesRegex(ValueError,'not signed by the Café Desk team'):
                         cloud_sync.download_and_verify_update('https://releases.example.com/CafeDeskSetup.exe',good_sha,tmp_p,version_label='0.8.1')
                     urlopen_mock.assert_not_called()
                 self.assertEqual(list(tmp_p.glob('*CafeDesk*')),[])

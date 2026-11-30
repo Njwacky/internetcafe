@@ -356,7 +356,7 @@ Deno.serve(async (req: Request) => {
     if (action === "set_revoked") {
       const lid = String(body.license_id || "").trim();
       const revoked = Boolean(body.revoked);
-      const reason = String(body.reason || (revoked ? "Revoked by owner" : "")).slice(0, 160);
+      const reason = String(body.reason || (revoked ? "Revoked by admin" : "")).slice(0, 160);
       const { error } = await adminClient
         .from("issued_machine_keys")
         .update({ revoked, revoke_reason: reason })
