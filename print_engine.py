@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -33,6 +34,7 @@ MAX_COPIES = 99
 MAX_PRINT_PAGES = 500          # pages x copies in one job; protects against typos like 1000 copies
 RENDER_DPI_CAP = 300           # raster resolution cap for the GDI path (memory stays bounded)
 OFFICE_CONVERT_TIMEOUT = 150
+PDFIUM_LOCK = threading.RLock()
 
 PDF_EXTS = {'.pdf'}
 IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.bmp', '.gif', '.tif', '.tiff', '.webp'}
@@ -369,27 +371,33 @@ def convert_office_to_pdf(source, out_dir) -> Path:
 # --------------------------------------------------------------------------- page rendering
 
 def _render_pdf_pages(path, indexes, dpi, grayscale):
+    # PDFium is not thread-safe: previews (UI thread / preview worker) and printing (job worker)
+    # can render at the same time, so every PDFium call is serialised. The lock is held per page,
+    # not for the whole job, so a long print does not freeze the previews.
     import pypdfium2 as pdfium
-    doc = pdfium.PdfDocument(str(path))
+    with PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(path))
     try:
         for i in indexes:
-            page = doc[i]
-            try:
-                w, h = page.get_size()
-                if not all(math.isfinite(x) and x > 0 for x in (w, h)):
-                    raise PrintError(f'Page {i + 1} has invalid dimensions.')
-                # Bound the bitmap: at most ~ 5000 px on the long side.
-                scale = min(dpi / 72.0, 5000 / max(w, h))
-                bitmap = page.render(scale=scale, grayscale=grayscale)
+            with PDFIUM_LOCK:
+                page = doc[i]
                 try:
-                    img = bitmap.to_pil().copy()
+                    w, h = page.get_size()
+                    if not all(math.isfinite(x) and x > 0 for x in (w, h)):
+                        raise PrintError(f'Page {i + 1} has invalid dimensions.')
+                    # Bound the bitmap: at most ~ 5000 px on the long side.
+                    scale = min(dpi / 72.0, 5000 / max(w, h))
+                    bitmap = page.render(scale=scale, grayscale=grayscale)
+                    try:
+                        img = bitmap.to_pil().copy()
+                    finally:
+                        bitmap.close()
                 finally:
-                    bitmap.close()
-                yield img
-            finally:
-                page.close()
+                    page.close()
+            yield img
     finally:
-        doc.close()
+        with PDFIUM_LOCK:
+            doc.close()
 
 
 def _render_image_pages(path, indexes, grayscale):
@@ -417,9 +425,9 @@ def render_pages(path, kind, indexes, dpi=150, grayscale=False):
     raise PrintError('Convert this file to PDF before printing.')
 
 
-def preview_image(path, kind, page_index=0, max_size=(260, 340)):
-    """Small first-page thumbnail for the print dialog."""
-    for img in render_pages(path, kind, [page_index], dpi=40):
+def preview_image(path, kind, page_index=0, max_size=(260, 340), dpi=40):
+    """Small page thumbnail (first page by default) for previews."""
+    for img in render_pages(path, kind, [page_index], dpi=dpi):
         img.thumbnail(max_size)
         return img.convert('RGB')
     return None

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox
@@ -456,17 +457,26 @@ class _PrintStationView:
         box.pack(fill='x', pady=(0, 12))
         self.label(box, '🔌  Print from USB flash drive', size=16, bold=True).pack(anchor='w', padx=20, pady=(16, 4))
         self.label(box, 'Plug in the customer’s flash drive. Only PDFs, pictures and Office documents are listed, and nothing '
-                        'on the drive is opened or run automatically. Chosen files are copied, so the drive can be removed '
-                        'right away.', size=12, color=MUTED, wraplength=760, justify='left').pack(anchor='w', padx=20, pady=(0, 8))
+                        'on the drive is opened or run automatically. Click a file to preview it here. Chosen files are '
+                        'copied, so the drive can be removed right away.',
+                   size=12, color=MUTED, wraplength=760, justify='left').pack(anchor='w', padx=20, pady=(0, 8))
         self.drive_bar = ctk.CTkFrame(box, fg_color='transparent')
         self.drive_bar.pack(fill='x', padx=20, pady=(0, 6))
-        frame = ctk.CTkFrame(box, fg_color='#121A29', corner_radius=10, border_width=1, border_color=BORDER)
-        frame.pack(fill='x', padx=20, pady=(4, 6))
-        self.usb_list = tk.Listbox(frame, height=7, font=(FONT, 11), bg='#121A29', fg=INK, selectbackground='#405270',
+        split = ctk.CTkFrame(box, fg_color='transparent')
+        split.pack(fill='x', padx=20, pady=(4, 6))
+        frame = ctk.CTkFrame(split, fg_color='#121A29', corner_radius=10, border_width=1, border_color=BORDER)
+        frame.pack(side='left', fill='both', expand=True, padx=(0, 10))
+        self.usb_list = tk.Listbox(frame, height=16, font=(FONT, 11), bg='#121A29', fg=INK, selectbackground='#405270',
                                    selectforeground='#FFFFFF', relief='flat', highlightthickness=0,
-                                   exportselection=False, selectmode='extended')
-        self.usb_list.pack(fill='x', padx=10, pady=10)
+                                   exportselection=False, selectmode='extended', activestyle='none')
+        scroll = tk.Scrollbar(frame, orient='vertical', command=self.usb_list.yview)
+        self.usb_list.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y', pady=10, padx=(0, 6))
+        self.usb_list.pack(side='left', fill='both', expand=True, padx=(10, 0), pady=10)
+        self.usb_list.bind('<<ListboxSelect>>', lambda _e: self._schedule_usb_preview())
         self.usb_list.bind('<Double-Button-1>', lambda _e: self._add_usb_selected())
+        self.usb_list.bind('<Return>', lambda _e: self._add_usb_selected())
+        self._build_usb_preview(split)
         row = ctk.CTkFrame(box, fg_color='transparent')
         row.pack(fill='x', padx=20, pady=(0, 6))
         self.button(row, 'Add selected to print queue', self._add_usb_selected, width=220).pack(side='left', padx=(0, 8))
@@ -478,6 +488,229 @@ class _PrintStationView:
                             command=lambda: self._save_scan_pref(scan_var)).pack(anchor='w', padx=20, pady=(2, 14))
         else:
             self.label(box, '', size=4).pack(pady=(0, 8))
+
+    # ------------------------------------------------------------------ USB preview
+    def _build_usb_preview(self, parent):
+        self._preview_gen = 0
+        self._preview_after = None
+        self._preview_info = None
+        self._preview_photo = None
+        panel = ctk.CTkFrame(parent, fg_color='#0E1524', corner_radius=10, border_width=1, border_color=BORDER, width=310)
+        panel.pack(side='right', fill='y')
+        top = ctk.CTkFrame(panel, fg_color='transparent')
+        top.pack(fill='x', padx=12, pady=(10, 4))
+        self.pv_badge = ctk.CTkLabel(top, text='', width=58, height=26, corner_radius=6, fg_color='#26324A',
+                                     text_color='#FFFFFF', font=ctk.CTkFont(family=FONT, size=12, weight='bold'))
+        self.pv_badge.pack(side='left')
+        self.pv_type = self.label(top, 'Preview', size=12, bold=True, color=MUTED)
+        self.pv_type.pack(side='left', padx=8)
+        self.pv_image = ctk.CTkLabel(panel, text='Click a file in the list\nto preview it here', width=286, height=386,
+                                     fg_color='#141D2F', corner_radius=8, text_color=MUTED,
+                                     font=ctk.CTkFont(family=FONT, size=12))
+        self.pv_image.pack(padx=12, pady=4)
+        nav = ctk.CTkFrame(panel, fg_color='transparent')
+        nav.pack(fill='x', padx=12, pady=(2, 2))
+        self.pv_prev = ctk.CTkButton(nav, text='◀', width=36, height=28, command=lambda: self._usb_preview_page(-1),
+                                     fg_color=GREEN, hover_color=GREEN_HOVER)
+        self.pv_prev.pack(side='left')
+        self.pv_page = ctk.CTkLabel(nav, text='', text_color=INK, font=ctk.CTkFont(family=FONT, size=12, weight='bold'))
+        self.pv_page.pack(side='left', expand=True)
+        self.pv_next = ctk.CTkButton(nav, text='▶', width=36, height=28, command=lambda: self._usb_preview_page(1),
+                                     fg_color=GREEN, hover_color=GREEN_HOVER)
+        self.pv_next.pack(side='right')
+        self.pv_name = ctk.CTkLabel(panel, text='', text_color=INK, wraplength=286, justify='left', anchor='w',
+                                    font=ctk.CTkFont(family=FONT, size=13, weight='bold'))
+        self.pv_name.pack(fill='x', padx=12, pady=(4, 0))
+        self.pv_details = ctk.CTkLabel(panel, text='', text_color=MUTED, wraplength=286, justify='left', anchor='w',
+                                       font=ctk.CTkFont(family=FONT, size=11))
+        self.pv_details.pack(fill='x', padx=12)
+        self.pv_warn = ctk.CTkLabel(panel, text='', text_color=AMBER, wraplength=286, justify='left', anchor='w',
+                                    font=ctk.CTkFont(family=FONT, size=11, weight='bold'))
+        self.pv_warn.pack(fill='x', padx=12, pady=(2, 0))
+        btns = ctk.CTkFrame(panel, fg_color='transparent')
+        btns.pack(fill='x', padx=12, pady=(6, 12))
+        self.pv_enlarge = ctk.CTkButton(btns, text='🔍 Enlarge', width=110, height=32, command=self._usb_enlarge,
+                                        fg_color='transparent', border_width=1, border_color=BORDER)
+        self.pv_enlarge.pack(side='left')
+        self.pv_add = ctk.CTkButton(btns, text='Add & print…', width=150, height=32, command=self._add_usb_selected,
+                                    fg_color=LIME, hover_color='#A9EB65', text_color='#142018',
+                                    font=ctk.CTkFont(family=FONT, size=12, weight='bold'))
+        self.pv_add.pack(side='right')
+        self._show_usb_preview(None)
+
+    def _selected_usb_files(self):
+        return [self.usb_files[i] for i in self.usb_list.curselection() if i < len(self.usb_files)]
+
+    def _schedule_usb_preview(self, page_index=0, delay=180):
+        """Debounced: arrowing quickly through the list only renders the file you stop on."""
+        if self._preview_after:
+            try:
+                self.app.after_cancel(self._preview_after)
+            except (tk.TclError, ValueError):
+                pass
+        self._preview_after = self.app.after(delay, lambda: self._load_usb_preview(page_index))
+
+    def _load_usb_preview(self, page_index=0):
+        self._preview_after = None
+        picks = self._selected_usb_files()
+        if not picks:
+            return self._show_usb_preview(None)
+        found = picks[-1] if len(picks) > 1 else picks[0]
+        self._preview_gen += 1
+        gen = self._preview_gen
+        tag, desc, group = usb_drives.file_type(found.name)
+        self.pv_badge.configure(text=tag, fg_color=usb_drives.TYPE_COLOURS.get(group, '#26324A'))
+        self.pv_type.configure(text=desc)
+        _clear_image(self.pv_image, 'Loading preview…')
+        self.pv_name.configure(text=found.name)
+        self.pv_details.configure(text='')
+        self.pv_warn.configure(text='')
+        if len(picks) > 1:
+            self.pv_warn.configure(text=f'{len(picks)} files selected — showing the last one.', text_color=MUTED)
+        station = self.station
+
+        def work():
+            try:
+                result = usb_drives.inspect_file(found.path, page_index)
+            except Exception as exc:     # never let a bad file kill the worker silently
+                result = usb_drives.FileInfo(found.path, found.name, tag, desc, group, found.size, found.modified,
+                                             problems=[f'Could not preview this file: {exc}'])
+            if not station._closed:
+                station.app.events.put(('ok', lambda info: self._usb_preview_ready(gen, info, len(picks)), result))
+
+        threading.Thread(target=work, name='cafedesk-usb-preview', daemon=True).start()
+
+    def _usb_preview_ready(self, gen, info, selected_count):
+        try:
+            if gen != self._preview_gen or not self.pv_image.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        self._show_usb_preview(info, selected_count)
+
+    def _show_usb_preview(self, info, selected_count=1):
+        self._preview_info = info
+        if info is None:
+            self.pv_badge.configure(text='—', fg_color='#26324A')
+            self.pv_type.configure(text='Preview')
+            _clear_image(self.pv_image, 'Click a file in the list\nto preview it here')
+            for w in (self.pv_name, self.pv_details, self.pv_warn, self.pv_page):
+                w.configure(text='')
+            for b in (self.pv_prev, self.pv_next, self.pv_enlarge, self.pv_add):
+                b.configure(state='disabled')
+            return
+        self.pv_badge.configure(text=info.tag, fg_color=usb_drives.TYPE_COLOURS.get(info.group, '#26324A'))
+        self.pv_type.configure(text=info.description)
+        self.pv_name.configure(text=info.name)
+        if info.thumbnail is not None:
+            img = info.thumbnail
+            self._preview_photo = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+            self.pv_image.configure(image=self._preview_photo, text='')
+        elif info.snippet:
+            _clear_image(self.pv_image, info.snippet)
+            self.pv_image.configure(text_color=INK, wraplength=260, justify='left')
+        else:
+            big = {'word': '📝', 'excel': '📊', 'slides': '📽', 'pdf': '📄', 'image': '🖼'}.get(info.group, '📁')
+            _clear_image(self.pv_image, f'{big}\n\n{info.description}\n(no picture preview)')
+            self.pv_image.configure(text_color=MUTED)
+        if info.thumbnail is not None:
+            self.pv_image.configure(text_color=MUTED)
+        details = []
+        if info.pages:
+            details.append(f'{info.pages} page(s)' if info.kind == 'pdf' else
+                           (f'{info.pages} frame(s)' if info.pages > 1 else 'Single picture'))
+        if info.thumbnail is not None:
+            w, h = info.thumbnail.size
+            details.append('Landscape' if w > h else 'Portrait')
+        details.append(usb_drives.human_size(info.size))
+        if info.modified:
+            details.append('saved ' + datetime.fromtimestamp(info.modified).strftime('%d %b %Y %H:%M'))
+        folder = os.path.dirname(info.path)
+        self.pv_details.configure(text='  •  '.join(details) + f'\nFolder: {folder}')
+        warn = info.problems or info.notes
+        if selected_count > 1:
+            warn = [f'{selected_count} files selected — showing the last one.'] + list(warn)
+        self.pv_warn.configure(text='\n'.join(warn), text_color=RED if info.problems else MUTED)
+        multi = bool(info.pages and info.pages > 1)
+        self.pv_page.configure(text=f'Page {info.page_index + 1} of {info.pages}' if info.pages else '')
+        self.pv_prev.configure(state='normal' if multi and info.page_index > 0 else 'disabled')
+        self.pv_next.configure(state='normal' if multi and info.page_index < info.pages - 1 else 'disabled')
+        self.pv_enlarge.configure(state='normal' if info.thumbnail is not None else 'disabled')
+        printable = info.kind is not None and not info.problems
+        self.pv_add.configure(state='normal' if printable else 'disabled')
+
+    def _usb_preview_page(self, step):
+        info = self._preview_info
+        if not info or not info.pages:
+            return
+        target = max(0, min(info.page_index + step, info.pages - 1))
+        if target != info.page_index:
+            self._schedule_usb_preview(target, delay=0)
+
+    def _usb_enlarge(self):
+        info = self._preview_info
+        if not info or info.thumbnail is None:
+            return
+        win = ctk.CTkToplevel(self.app)
+        win.title(f'Preview — {info.name}')
+        win.configure(fg_color=BG)
+        win.geometry('820x980')
+        win.transient(self.app)
+        win.after(150, win.lift)
+        state = {'page': info.page_index, 'photo': None}
+        holder = ctk.CTkLabel(win, text='Loading…', text_color=MUTED)
+        holder.pack(fill='both', expand=True, padx=16, pady=(16, 6))
+        bar = ctk.CTkFrame(win, fg_color='transparent')
+        bar.pack(fill='x', padx=16, pady=(0, 14))
+        page_lbl = ctk.CTkLabel(bar, text='', text_color=INK, font=ctk.CTkFont(family=FONT, size=13, weight='bold'))
+
+        def render():
+            try:
+                if not win.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            page = state['page']
+            page_lbl.configure(text=f'Page {page + 1} of {info.pages}' if info.pages else '')
+            _clear_image(holder, 'Loading…')
+
+            def work():
+                try:
+                    img = print_engine.preview_image(info.path, info.kind, page, max_size=(780, 880), dpi=110)
+                except Exception as exc:
+                    img = exc
+                if not self.station._closed:
+                    self.app.events.put(('ok', lambda r: show(page, r), img))
+
+            threading.Thread(target=work, name='cafedesk-usb-enlarge', daemon=True).start()
+
+        def show(page, img):
+            try:
+                if not win.winfo_exists() or page != state['page']:
+                    return
+            except tk.TclError:
+                return
+            if isinstance(img, Exception) or img is None:
+                _clear_image(holder, f'No preview: {img}' if img is not None else 'No preview')
+                return
+            state['photo'] = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+            holder.configure(image=state['photo'], text='')
+
+        def go(step):
+            state['page'] = max(0, min(state['page'] + step, (info.pages or 1) - 1))
+            render()
+
+        ctk.CTkButton(bar, text='◀ Previous', width=110, command=lambda: go(-1), fg_color=GREEN,
+                      hover_color=GREEN_HOVER).pack(side='left')
+        page_lbl.pack(side='left', expand=True)
+        ctk.CTkButton(bar, text='Close', width=90, command=win.destroy, fg_color='transparent', border_width=1,
+                      border_color=BORDER).pack(side='right', padx=(8, 0))
+        ctk.CTkButton(bar, text='Next ▶', width=110, command=lambda: go(1), fg_color=GREEN,
+                      hover_color=GREEN_HOVER).pack(side='right')
+        win.bind('<Left>', lambda _e: go(-1))
+        win.bind('<Right>', lambda _e: go(1))
+        win.bind('<Escape>', lambda _e: win.destroy())
+        render()
 
     def refresh_drives(self):
         if not self.drive_bar.winfo_exists():
@@ -491,6 +724,8 @@ class _PrintStationView:
             self.usb_files = []
             self.usb_list.delete(0, 'end')
             self.usb_note.configure(text='')
+            self._preview_gen += 1
+            self._show_usb_preview(None)
             return
         for d in drives:
             self.button(self.drive_bar, f'Show files on {d.title}', lambda dr=d: self._scan_drive(dr),
@@ -513,9 +748,15 @@ class _PrintStationView:
             self.usb_files = files
             self.usb_list.delete(0, 'end')
             for f in files:
+                tag = usb_drives.file_type(f.name)[0]
                 where = f' — {f.folder}' if f.folder else ''
                 when = datetime.fromtimestamp(f.modified).strftime('%d %b %H:%M')
-                self.usb_list.insert('end', f'{f.name}{where}   ({usb_drives.human_size(f.size)}, {when})')
+                self.usb_list.insert('end', f'[{tag}]  {f.name}{where}   ({usb_drives.human_size(f.size)}, {when})')
+            self._show_usb_preview(None)
+            if files:
+                self.usb_list.selection_set(0)
+                self.usb_list.activate(0)
+                self._schedule_usb_preview()
             note = f'{len(files)} printable file(s) on {drive.title}'
             if truncated:
                 note += ' • showing the newest files only'
@@ -532,7 +773,7 @@ class _PrintStationView:
             messagebox.showerror('Could not save', str(exc), parent=self.app)
 
     def _add_usb_selected(self):
-        picks = [self.usb_files[i] for i in self.usb_list.curselection() if i < len(self.usb_files)]
+        picks = self._selected_usb_files()
         if not picks:
             return messagebox.showinfo('USB files', 'Select one or more files in the list first.', parent=self.app)
         scan = bool(self.station.prefs().get('defender_scan')) and sys.platform == 'win32'

@@ -14,7 +14,8 @@ import string
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+import zipfile
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import print_engine
@@ -197,3 +198,134 @@ def defender_scan(path, timeout=120) -> str:
     if proc.returncode == 2 and ('threat' in out or 'found' in out):
         return 'threat'
     return 'unavailable'
+
+
+# --------------------------------------------------------------------------- previews
+
+FILE_TYPES = {
+    '.pdf': ('PDF', 'PDF document'),
+    '.jpg': ('JPG', 'Photo / picture'), '.jpeg': ('JPG', 'Photo / picture'), '.png': ('PNG', 'Picture'),
+    '.bmp': ('BMP', 'Picture'), '.gif': ('GIF', 'Picture'), '.tif': ('TIFF', 'Picture / scan'),
+    '.tiff': ('TIFF', 'Picture / scan'), '.webp': ('WEBP', 'Picture'),
+    '.doc': ('DOC', 'Word document'), '.docx': ('DOCX', 'Word document'), '.odt': ('ODT', 'Text document'),
+    '.rtf': ('RTF', 'Text document'),
+    '.xls': ('XLS', 'Excel spreadsheet'), '.xlsx': ('XLSX', 'Excel spreadsheet'), '.ods': ('ODS', 'Spreadsheet'),
+    '.ppt': ('PPT', 'PowerPoint slides'), '.pptx': ('PPTX', 'PowerPoint slides'), '.odp': ('ODP', 'Slides'),
+}
+TYPE_COLOURS = {'pdf': '#E5534B', 'image': '#3FA7D6', 'word': '#4C7DFF', 'excel': '#2FA36B',
+                'slides': '#E8833A', 'other': '#7D8BA6'}
+MAX_DOCX_XML_BYTES = 5 * 1024 * 1024
+
+
+def file_type(name: str) -> tuple[str, str, str]:
+    """(short tag, description, colour group) from the file name, e.g. ('PDF', 'PDF document', 'pdf')."""
+    ext = Path(name).suffix.lower()
+    tag, desc = FILE_TYPES.get(ext, (ext.lstrip('.').upper() or 'FILE', 'File'))
+    if ext == '.pdf':
+        group = 'pdf'
+    elif ext in print_engine.IMAGE_EXTS:
+        group = 'image'
+    elif ext in ('.doc', '.docx', '.odt', '.rtf'):
+        group = 'word'
+    elif ext in ('.xls', '.xlsx', '.ods'):
+        group = 'excel'
+    elif ext in ('.ppt', '.pptx', '.odp'):
+        group = 'slides'
+    else:
+        group = 'other'
+    return tag, desc, group
+
+
+def docx_text_snippet(path, limit=400) -> str:
+    """First words of a .docx, read safely (no macros, size-capped XML)."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            info = zf.getinfo('word/document.xml')
+            if info.file_size > MAX_DOCX_XML_BYTES:
+                return ''
+            xml = zf.read(info).decode('utf-8', 'ignore')
+    except (OSError, KeyError, zipfile.BadZipFile, RuntimeError, NotImplementedError):
+        return ''
+    import re
+    import html as _html
+    xml = re.sub(r'</w:p>', '\n', xml)
+    text = _html.unescape(re.sub(r'<[^>]+>', '', xml))
+    text = re.sub(r'[ \t]+', ' ', text)
+    text = '\n'.join(line.strip() for line in text.splitlines() if line.strip())
+    return text[:limit] + ('…' if len(text) > limit else '')
+
+
+@dataclass
+class FileInfo:
+    path: str
+    name: str
+    tag: str
+    description: str
+    group: str
+    size: int
+    modified: float
+    kind: str | None = None          # pdf | image | office | None (not printable)
+    pages: int | None = None
+    page_index: int = 0
+    thumbnail: object = None         # PIL image or None
+    snippet: str = ''
+    problems: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
+
+
+def inspect_file(path, page_index=0, max_size=(280, 380), max_print_bytes=None) -> FileInfo:
+    """Everything the USB preview shows: real file type, pages, a page thumbnail and warnings.
+
+    Reads the file in place without changing it. Never runs or shell-opens anything.
+    """
+    p = Path(path)
+    tag, desc, group = file_type(p.name)
+    try:
+        st = p.stat()
+    except OSError:
+        info = FileInfo(str(p), p.name, tag, desc, group, 0, 0.0)
+        info.problems.append('The file cannot be read. Was the USB drive removed?')
+        return info
+    info = FileInfo(str(p), p.name, tag, desc, group, st.st_size, st.st_mtime)
+    if max_print_bytes is None:
+        import print_inbox
+        max_print_bytes = print_inbox.MAX_FILE_BYTES
+    try:
+        with open(p, 'rb') as fh:
+            head = fh.read(2048)
+    except OSError:
+        info.problems.append('The file cannot be read. Was the USB drive removed?')
+        return info
+    info.kind = print_engine.sniff_kind(head, p.name)
+    if info.kind is None:
+        if print_engine.is_heic(head):
+            info.problems.append('This is an iPhone HEIC photo saved with the wrong name. It cannot be printed.')
+        else:
+            info.problems.append(f'This file is not really a {tag} file. It may be damaged or disguised, '
+                                 'so it will not be printed.')
+        return info
+    if st.st_size > max_print_bytes:
+        info.problems.append(f'Too large to print here (limit {max_print_bytes // (1024 * 1024)} MB).')
+    if info.kind == 'office':
+        if p.suffix.lower() == '.docx':
+            info.snippet = docx_text_snippet(p)
+        if print_engine.find_libreoffice():
+            info.notes.append('It is converted to PDF when added, then the pages and price are shown.')
+        else:
+            info.problems.append('Install LibreOffice (free) on this computer to print Word, Excel and '
+                                 'PowerPoint files.')
+        return info
+    try:
+        info.pages = print_engine.count_pages(p, info.kind)
+    except ValueError as exc:
+        msg = str(exc)
+        info.problems.append('Password-protected PDF — it cannot be printed until the password is removed.'
+                             if 'password' in msg.lower() else msg)
+        return info
+    if info.pages:
+        info.page_index = max(0, min(int(page_index), info.pages - 1))
+        try:
+            info.thumbnail = print_engine.preview_image(p, info.kind, info.page_index, max_size=max_size, dpi=50)
+        except Exception:
+            info.notes.append('No preview available for this page.')
+    return info
