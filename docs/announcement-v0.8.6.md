@@ -11,6 +11,7 @@ Copy whichever version suits where you are sending it.
 Hi 👋 A free update for Café Desk is now available. Here's what's new:
 
 🖨️ *New: Print station*
+🚫📲 *Customers don't need to send their files to you on WhatsApp anymore!* They upload straight from their phone to your printer, so your personal WhatsApp stays private and your phone storage stays clear.
 • *Print from a phone:* customers scan a QR code on your screen, pick their files, copies and colour. They get a 4-digit pickup code. No app needed (iPhone users: open it in Safari).
 • *Print from USB:* plug in a flash drive and its files show up inside Café Desk within seconds, with a *preview* of every page before you print. Nothing on the drive opens or runs by itself, and the drive can be removed straight away.
 • *One print queue:* nothing prints until you press Print.
@@ -33,7 +34,7 @@ Need help? Just reply to this message. 🙏
 
 ## 2. WhatsApp / SMS (short)
 
-Café Desk v0.8.6 is out 🎉 NEW: customers can print from their phone (scan a QR code) or a USB stick, with a preview. Prices go straight onto the receipt and files are deleted after printing. To update: open Café Desk → click "↑ Update now" (or About & contact → Check for updates). Your data stays safe.
+Café Desk v0.8.6 is out 🎉 No more WhatsApping files! NEW: customers can print from their phone (scan a QR code) or a USB stick, with a preview. Prices go straight onto the receipt and files are deleted after printing. To update: open Café Desk → click "↑ Update now" (or About & contact → Check for updates). Your data stays safe.
 
 ---
 
@@ -47,6 +48,7 @@ A free update for Café Desk (v0.8.6) is now available.
 
 **What's new**
 
+- **No more sharing files on WhatsApp.** Customers no longer need to send documents to your WhatsApp to get them printed, so your number stays private.
 - **Print station.** Customers can print from their phone by scanning a QR code on your screen (no app needed; they get a 4-digit pickup code). They can also print from a USB flash drive, with a page preview inside Café Desk. Every file waits in one queue until you press Print. The cost (pages × copies × your rate) is added to the receipt automatically, and customer files are deleted after printing.
 - **Paste buttons** on every key field (licence, add-on and AI key).
 - **Smoother printing.** Word, Excel and PowerPoint files are converted and printed in the background, so the app keeps responding.
