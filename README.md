@@ -2,7 +2,9 @@
 
 **0.8.4 sync/privacy patch:** see [fixes and coordinated cloud migration instructions](docs/deep-app-audit-fixes.md). Cloud sales sync now requires protocol 2 on the database and an upgrade of every shop PC; local sales stay available during migration.
 
-A local-first desktop application for internet cafés, copy shops, and walk-in service desks, written in Python with CustomTkinter. Staff and customers use the same workspace; administrative settings, sales reports, recovery copies, and optional AI polishing require a staff PIN. For shared walk-in computers, always run Café Desk inside a standard (non-Administrator) operating-system user account.
+A local-first desktop **document studio** for copy shops, print shops, typing centres, and internet cafés that sell document services — written in Python with CustomTkinter. Staff and customers use the same workspace; administrative settings, sales reports, recovery copies, and optional AI polishing require a staff PIN. For shared walk-in computers, always run Café Desk inside a standard (non-Administrator) operating-system user account.
+
+> **What Café Desk is — and what it is not.** Café Desk is a *document-service* app: CVs, cover letters, PDF merge/split/extract/unlock, scanning, OCR, business & invitation cards, printable forms, A4 picture sheets, phone-to-print and USB-to-print, price lists, receipts, and simple sales reports. It is **not** a timed-access internet-café manager: it does **not** bill customers for PC time by the hour, lock or unlock client PCs, manage prepaid/postpaid accounts or vouchers, throttle bandwidth, filter content, or control stations remotely. If your shop's main income is hourly PC rental, you need a timed-access manager (such as Antamedia, TrueCafe, HandyCafe, or CyberCafePro) *alongside* Café Desk — Café Desk covers the printing, CV, scanning, and paperwork side of the counter. Sales history is an internal desk log only (see Features below) — it is not a fiscal POS, VAT register, or payment system.
 
 ## Features
 
