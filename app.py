@@ -1193,7 +1193,7 @@ class CafeDesk(ctk.CTk):
         info_col=ctk.CTkFrame(top,fg_color='transparent');info_col.pack(side='left')
         label(info_col,f'{self.business_name.get()}  •  Café Desk Document Studio',size=18,bold=True).pack(anchor='w')
         label(info_col,f'Version {APP_BUILD}  •  Local-first desktop workspace',size=12,bold=True,color=LIME).pack(anchor='w',pady=(2,0))
-        label(hero,'Café Desk helps internet cafés, print shops and walk-in customers handle everyday paperwork locally on one workspace: PDF merge/split/extract, WIA scanning, English OCR, A4 picture sheets, 13-template CVs & cover letters, 13-template business & invitation cards, printable & AcroForm-fillable forms, Bluetooth file shortcuts, price lists, and simple receipts.',size=12,color=MUTED,wraplength=760,justify='left').pack(anchor='w',padx=20,pady=(0,18))
+        label(hero,'Café Desk helps copy shops, print shops, typing centres and internet-café document desks handle everyday paperwork locally on one workspace: PDF merge/split/extract, WIA scanning, English OCR, A4 picture sheets, 13-template CVs & cover letters, 13-template business & invitation cards, printable & AcroForm-fillable forms, Bluetooth file shortcuts, price lists, and simple receipts. It is a document studio — it does not bill customers for PC time by the hour, lock or unlock client PCs, or manage prepaid/postpaid sessions.',size=12,color=MUTED,wraplength=760,justify='left').pack(anchor='w',padx=20,pady=(0,18))
 
         def open_link(url,desc):
             try:
