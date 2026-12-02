@@ -2,7 +2,7 @@
 # Install reproducibly with: python -m pip install -r requirements-lock.txt
 certifi==2026.11.20
 cffi==2.1.1
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
 cryptography==50.0.2
 customtkinter==6.0.0
 darkdetect==0.8.0
