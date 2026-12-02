@@ -148,11 +148,17 @@ class SavedServicesTests(unittest.TestCase):
         write.assert_not_called()
         self.assertEqual(self.rows(), [])
 
-    def test_unlinked_rate_staff_selection_is_persisted(self):
+    def test_unlinked_rate_staff_selection_applies_to_this_save_only(self):
         self.inputs.askinteger.return_value = 2
         self.saved_job(self.app, 'Save', lambda: None, Mock(), 'ocr')
         self.assertEqual(self.total(), 4000)
-        self.assertEqual(settings_store.load_settings()['receipt_service_links']['ocr'], 'Writing job')
+        # The choice must NOT be auto-saved into Automatic receipt rates.
+        self.assertNotIn('ocr', settings_store.load_settings()['receipt_service_links'])
+        # Because nothing was persisted, the next save prompts again.
+        self.saved_job(self.app, 'Save', lambda: None, Mock(), 'ocr')
+        self.assertEqual(self.inputs.askinteger.call_count, 2)
+        self.assertEqual(self.total(), 8000)
+        self.assertNotIn('ocr', settings_store.load_settings()['receipt_service_links'])
 
     def test_unlinked_rate_staff_denied_does_not_save(self):
         self.app.require_staff.return_value = False

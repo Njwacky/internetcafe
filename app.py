@@ -1532,8 +1532,8 @@ class CafeDesk(ctk.CTk):
         action_row(box,primary=(('Save price list',save),),pady=(0,20))
         links_box=card(self.body);links_box.pack(fill='x',pady=(12,0))
         label(links_box,'Automatic receipt rates',size=16,bold=True).pack(anchor='w',padx=20,pady=(16,5))
-        label(links_box,'Each successful customer export adds one job to Receipts and sales totals.\nChoose per-job rates, not per-page rates. Drafts, previews, temporary merge files and recovery copies never count.\nUnlinked tools ask staff to choose a rate before saving. Save your price list before linking rates.',size=12,color=MUTED,justify='left').pack(anchor='w',padx=20,pady=(0,12))
-        link_vars={};names=[p['name'] for p in data['prices']];unset='— Choose on first save —'
+        label(links_box,'Each successful customer export adds one job to Receipts and sales totals.\nChoose per-job rates, not per-page rates. Drafts, previews, temporary merge files and recovery copies never count.\nUnlinked tools ask staff to choose a rate for every save — the choice applies to that save only and is not remembered. Link a service here to skip the prompt. Save your price list before linking rates.',size=12,color=MUTED,justify='left').pack(anchor='w',padx=20,pady=(0,12))
+        link_vars={};names=[p['name'] for p in data['prices']];unset='— Not linked (ask each save) —'
         saved_links=data.get('receipt_service_links',{})
         if not isinstance(saved_links,dict):saved_links={}
         for key,title in saved_services.SERVICES.items():
@@ -2129,7 +2129,9 @@ class CafeDesk(ctk.CTk):
             currency,item=saved_services.linked_price(data,service)
             if item is None:
                 messagebox.showinfo('Choose a saved-work rate',
-                    'Before saving, staff must link this tool to a price-list service. '
+                    'No automatic rate is set for this tool, so staff must choose a price for this save. '
+                    'The choice applies to this save only and is not remembered — link a service in '
+                    'Price settings → Automatic receipt rates to skip this prompt. '
                     'Rates are per completed save/job. Use an explicit zero-price service for free work.',parent=self)
                 if not self.require_staff():return
                 _,prices=price_list.read_prices(data)
@@ -2137,17 +2139,11 @@ class CafeDesk(ctk.CTk):
                     messagebox.showinfo('Set prices first','Add your services in Price settings, then retry the save.',parent=self)
                     return
                 choices='\n'.join(f"{i+1}. {p['name']} — {currency} {p['price']}" for i,p in enumerate(prices))
-                selected=simpledialog.askinteger('Saved-work rate',
+                selected=simpledialog.askinteger('Saved-work rate (this save only)',
                     f"Choose the rate for {saved_services.SERVICES[service]} (per save/job):\n\n{choices}\n\nEnter the service number:",
                     minvalue=1,maxvalue=len(prices),parent=self)
                 if selected is None:return
-                links=data.get('receipt_service_links',{})
-                links=dict(links) if isinstance(links,dict) else {}
-                # Drop stale links to deleted/renamed prices.
-                names={p['name'] for p in prices}
-                links={k:v for k,v in links.items() if k in saved_services.SERVICES and v in names}
-                links[service]=prices[selected-1]['name']
-                settings_store.save_receipt_service_links(links)
+                # One-off rate: apply to this save only — never auto-persist to links.
                 item=dict(prices[selected-1],qty=1)
             business=self.business_name.get()
             if self.receipt_items and (self.receipt_currency!=currency or self.receipt_business!=business):
