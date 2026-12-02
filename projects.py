@@ -2,7 +2,7 @@
 import hashlib,io,json,math,os,re,shutil,uuid,zipfile
 from pathlib import Path
 from PIL import Image
-import services,collage,settings_store
+import services,collage,settings_store,local_crypto
 from templates import LABELS,CATEGORIES,NAMES,CV_NAMES
 
 FORMAT='cafe-desk-project';VERSION=1;SUPPORTED_VERSIONS=(1,2)
@@ -101,9 +101,21 @@ def _validate_sheet(sheet):
         if not(0<=item['x']<1 and 0<=item['y']<1 and 0<item['w']<=1 and 0<item['h']<=1 and item['x']+item['w']<=1.00001 and item['y']+item['h']<=1.00001):raise ValueError('Picture placement is outside the page.')
     return sheet
 
+def _unsealed_source(source):
+    """Transparently open sealed (encrypted-at-rest) recovery copies (P0 audit fix #2)."""
+    try:
+        blob = Path(source).read_bytes()
+    except OSError:
+        return source
+    if not local_crypto.is_sealed(blob):
+        return source
+    return io.BytesIO(local_crypto.open_sealed_bytes(blob, base_dir=Path(source).parent))
+
+
 def load(source,session_dir,allow_internal=False):
     if not allow_internal and settings_store.is_internal_path(source):
         raise ValueError('Projects inside the Café Desk recovery or configuration folder can only be opened via Staff recovery.')
+    source=_unsealed_source(source)
     try:
         with zipfile.ZipFile(source,'r') as z:
             infos=z.infolist();names=[x.filename for x in infos]

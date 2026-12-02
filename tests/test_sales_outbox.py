@@ -128,7 +128,14 @@ class SalesOutboxTests(unittest.TestCase):
                                                          'private-check', 'Shop', 'R', self.item, path=self.db)
         self.assertIsNotNone(error)
         target = next((self.db.parent / 'pending-sales').glob('*.json'))
-        raw = target.read_text()
+        # P0 audit fix #2: pending files are sealed whole at rest; the payload
+        # (after opening) must still carry only accounting metadata.
+        import local_crypto
+        blob = target.read_bytes()
+        self.assertNotIn(b'private-name', blob)
+        self.assertNotIn(b'private content', blob)
+        self.assertNotIn(str(out).encode(), blob)
+        raw = local_crypto.open_sealed_bytes(blob, base_dir=target.parent).decode('utf-8')
         self.assertNotIn('private-name', raw)
         self.assertNotIn('private content', raw)
         self.assertNotIn(str(out), raw)

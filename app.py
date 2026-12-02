@@ -30,6 +30,9 @@ import settings_store
 import sales_store
 import saved_services
 import sales_outbox
+import session_billing
+import local_crypto
+import os_account
 import price_list
 import projects
 from recovery_store import RecoveryStore
@@ -145,7 +148,11 @@ class CafeDesk(ctk.CTk):
             log_exception('create_shell', exc); self._startup_error=f'The workspace shell could not be drawn: {exc}'
         try: self.title(self.business_name.get())
         except Exception: pass
-        self.update_clock(); self.after(100,self.poll_events); self.after(5000,self.check_idle); self.after(60000,self.recovery_tick); self.after(45000,self._telemetry_tick); self.after(12000,self.remote_entitlement_tick); self.after(1200,self._consume_startup_update_notice); self.after(3500,self.remote_update_tick)
+        try: settings_store.ensure_sealed()  # Upgrade a legacy plaintext settings.json to sealed-at-rest.
+        except Exception: pass
+        self._pc_book,self._pc_book_warn=session_billing.load_book()
+        local_crypto.on_unlock(self._pc_on_unlock); self._pc_overlay=None; self._pc_overlay_rows=[]
+        self.update_clock(); self.after(100,self.poll_events); self.after(5000,self.check_idle); self.after(60000,self.recovery_tick); self.after(45000,self._telemetry_tick); self.after(12000,self.remote_entitlement_tick); self.after(1200,self._consume_startup_update_notice); self.after(3500,self.remote_update_tick); self.after(2500,self._os_account_check); self.after(4000,self._pc_tick)
         try:
             self._telemetry_enabled=settings_store.telemetry_enabled()
             self._telemetry_consent_asked=bool(preferences.get('telemetry_consent_asked'))
@@ -268,7 +275,12 @@ class CafeDesk(ctk.CTk):
         if not force and station is not None and station.busy_printing() and not messagebox.askyesno('Still printing','A customer print is still being sent to the printer. Closing now can cut the print short and deletes the file.\n\nClose Café Desk anyway?',parent=self):return
         if not force and saved_services.unprotected_sales(self.receipt_items) and not messagebox.askyesno('Saved sales are not protected','Some saved work has neither a sales record nor a durable retry copy. Closing now can lose those earnings. Retry Record sale from Receipts first. Close anyway?',parent=self):return
         if not force and self.has_unsaved_work() and not messagebox.askyesno('Close Café Desk?','Current workspace data (drafts, scans, OCR text/images, PDF queues, cards, forms or sheets) will be closed. Save any work you need first. If recovery is enabled, the latest copy may not include recent changes. Close anyway?',parent=self): return
+        if not force and getattr(self,'_pc_book',None):
+            running=[r['pc'] for r in session_billing.active_view(self._pc_book)]
+            if running and not messagebox.askyesno('PC timers still running',f"These PCs still have running timers: {', '.join(running)}.\n\nClosing keeps the timers — they resume on next launch and keep charging. End & charge them first if the customers are done. Close anyway?",parent=self):return
         self._recovery_store.invalidate()
+        try: sales_store.seal_database(remove_plaintext=True)  # Only the sealed vault remains at rest after close.
+        except Exception: pass
         if getattr(self,'print_station',None) is not None: self.print_station.shutdown()
         self.remove_session_files(); self.destroy()
     def _enforce_licence_revocation(self,reasons):
@@ -555,6 +567,8 @@ class CafeDesk(ctk.CTk):
                     if rem_after>0: self.lockout_until=time.monotonic()+rem_after
                     messagebox.showerror('Staff access','Incorrect PIN. After 5 failed attempts, staff access locks for 60 seconds.',parent=self); return False
             self.staff_unlocked=True; self.idle.touch(); self.failed_attempts=0; self.lockout_until=0; self.update_lock_button(); self.status.set('Staff settings unlocked • click the lock icon before leaving the computer')
+            try: local_crypto.note_unlocked(pin)  # Unseal PIN-encrypted sales/recovery data & run unlock callbacks.
+            except Exception: pass
             if self._licence_revoked:
                 # Revocation landed while the PIN dialog was open: re-enforce immediately.
                 self._enforce_licence_revocation(None); return False
@@ -613,6 +627,8 @@ class CafeDesk(ctk.CTk):
             if new!=confirm: raise ValueError('PINs do not match.')
             had_saved_key=bool(ai_key_store.saved_key_info())
             settings_store.set_pin(new)
+            try: local_crypto.rekey_pin(old,new)  # Re-seal PIN-encrypted data under the new PIN.
+            except Exception: pass
             note=''
             if had_saved_key:
                 try: rewrapped=ai_key_store.rewrap_for_new_pin(old,new)
@@ -641,6 +657,8 @@ class CafeDesk(ctk.CTk):
         self.key.set(value or '')
     def lock_staff(self):
         self.staff_unlocked=False; self._set_key_memory(''); self.ai_generation+=1; self.update_lock_button()
+        try: local_crypto.forget_pins()  # Re-lock PIN-sealed sales/recovery data too.
+        except Exception: pass
         if self.current in ('Business settings','Price settings','AI settings','Sales reports'): self.show('Home')
         self.status.set('Staff access locked • session API key cleared')
     def _career_snapshot(self):
@@ -728,7 +746,7 @@ class CafeDesk(ctk.CTk):
         def on_fail(err_msg):
             self.status.set(f'Auto-recovery failed ({err_msg}) • save your work manually!')
             self._last_recovery_error=str(err_msg)
-        self.job('Saving recovery copy…',work,lambda saved:self.status.set('Recovery copy saved locally • previous checkpoint retained • not encrypted') if saved else None,error_cb=on_fail)
+        self.job('Saving recovery copy…',work,lambda saved:self.status.set('Recovery copy saved locally • previous checkpoint retained • encrypted at rest with the staff PIN') if saved else None,error_cb=on_fail)
     def recovery_tick(self):
         try: self.perform_recovery()
         except Exception: self._log_exception('recovery_tick')
@@ -1005,11 +1023,11 @@ class CafeDesk(ctk.CTk):
                               ('Open a project',self.open_project)),
                    pady=(0,18))
         box=card(self.body);box.pack(fill='x',pady=(0,12));label(box,'Optional recovery copies',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,4))
-        label(box,'When enabled, a local copy is saved about every 60 seconds into:\n'+str(self.recovery_dir())+'\nIt includes private text and photos and is not encrypted. Keep the computer and backups secure.',size=12,color=MUTED,wraplength=720,justify='left').pack(anchor='w',padx=20,pady=(0,12))
+        label(box,'When enabled, a local copy is saved about every 60 seconds into:\n'+str(self.recovery_dir())+'\nIt includes private text and photos and is encrypted at rest (sealed with the staff PIN). Keep the computer and backups secure.',size=12,color=MUTED,wraplength=720,justify='left').pack(anchor='w',padx=20,pady=(0,12))
         toggle=ctk.BooleanVar(value=self.recovery_enabled)
         def change():
             if toggle.get():
-                if not messagebox.askyesno('Enable recovery?', 'Recovery saves customer text and photos to this computer about every 60 seconds, including after a crash or normal exit. The copies are not encrypted. Get customer permission and use Next customer when finished. Enable?',parent=self):toggle.set(False);return
+                if not messagebox.askyesno('Enable recovery?', 'Recovery saves customer text and photos to this computer about every 60 seconds, including after a crash or normal exit. The copies are encrypted at rest with the staff PIN. Get customer permission and use Next customer when finished. Enable?',parent=self):toggle.set(False);return
                 self.recovery_enabled=True;self.after(1200,self.perform_recovery)
             else:
                 self.recovery_enabled=False
@@ -1099,7 +1117,8 @@ class CafeDesk(ctk.CTk):
     def quick_help(self):
         messages={
             'Home':'Use the menu to choose a tool. Open Help & privacy for a step-by-step guide.',
-            'Projects & recovery':'Save a career or picture-sheet project with its photos, or open a saved project. Recovery is optional and stores unencrypted copies locally.',
+            'Projects & recovery':'Save a career or picture-sheet project with its photos, or open a saved project. Recovery copies are encrypted at rest with the staff PIN.',
+            'PC time':'Start an hourly timer per PC. The counter warns when time is up; ending a session records the charge as a normal sale (proof of usage).',
             'Help & privacy':'Read the quick steps below, use the direct link to download Tesseract OCR, or delete a selected customer file (staff).',
             'About & contact':'View Café Desk version details, WhatsApp and email contacts — click to open or copy.',
             'Price list':'Search the read-only price list. Staff add prices and units in PIN-protected Price settings.',
@@ -1143,7 +1162,7 @@ class CafeDesk(ctk.CTk):
         self.heading(self.body,'Help & privacy','A quick guide for staff and customers.')
         manual_banner=card(self.body);manual_banner.pack(fill='x',pady=(0,10))
         label(manual_banner,'Full Printable User Manual, Menu Guide & Sales Handbook',size=15,bold=True,color=LIME).pack(anchor='w',padx=18,pady=(15,4))
-        label(manual_banner,'Open the complete formatted HTML handbook (all 18 sidebar tools, 5-minute shop setup, 30-second pitch & printable A4 handout) locally in your browser.',size=12,color=MUTED,wraplength=740,justify='left').pack(anchor='w',padx=18,pady=(0,10))
+        label(manual_banner,'Open the complete formatted HTML handbook (all 19 sidebar tools, 5-minute shop setup, 30-second pitch & printable A4 handout) locally in your browser.',size=12,color=MUTED,wraplength=740,justify='left').pack(anchor='w',padx=18,pady=(0,10))
         button(manual_banner,'Open Full Manual & Sales Guide (HTML)  ↗',self.open_user_manual,fg_color=LIME,hover_color='#A9EB65',text_color='#142018').pack(anchor='w',padx=18,pady=(0,15))
         self._build_notice_card()
         sections=[('1  Set prices','A staff member opens Price settings, enters each service and price (include units such as per page), and saves. Everyone can view the read-only Price list.'),('2  Create a CV','Open Career documents, choose a template, add details and optionally a photo. Create the draft, edit it, then save a PDF or a project to continue later.'),('3  Merge PDFs','In the CV screen, add the draft to PDF merge, or open PDF tools and add existing PDFs. Arrange them and save the merged file.'),('4  Scan and extract text','Open Scan & images. On Windows, find and select a WIA scanner, scan each page and save a PDF. Alternatively use your scanner app. Preview selected images and extract English text with Tesseract OCR (direct download link below).'),('5  Print photos','Open A4 picture sheets, add pictures and choose a layout or custom dimensions. Save the PDF, then print from your PDF viewer at actual size.'),('6  Receipts and reports','Successfully saved customer exports automatically appear in Receipts and sales totals. Saving a receipt records manual lines too. Unsaved drafts and temporary files never count. Sales reports offer Today and This month. Payment and tax are not tracked.'),('7  Finish with a customer','Use Next customer to clear the current workspace, temporary merge files and recovery copies and lock staff. Saved files and originals stay on the computer.')]
@@ -1698,6 +1717,245 @@ class CafeDesk(ctk.CTk):
         button(buttons,'Undo last item',remove_line,ghost=True).pack(side='left',padx=(0,BTN_PADX))
         button(buttons,'New receipt',new_receipt,ghost=True).pack(side='left')
         label(box,'Each line has a Bill toggle: switch it OFF to skip charging that service to this customer. A recorded sale is removed from history when excluded; re-including it records it again.\nSaved work is already recorded. Saving this receipt records only new manual lines.\nSaved work cannot be undone here; staff can void mistakes in Sales reports. Payment and tax are not tracked.',size=11,color=MUTED).pack(anchor='w',padx=20,pady=(0,18));refresh()
+    # ------------------------------------------------------------------ PC time
+    # Timed-access billing (P0 audit fix #1): hourly PC sessions that warn at
+    # expiry, block the counter with a staff-PIN overlay, and record the charge
+    # as a normal sale so usage is provable in Sales reports.
+    def _pc_reload(self):
+        """Reload the sealed session book; False when it is still PIN-locked."""
+        book,warn=session_billing.load_book()
+        self._pc_book,self._pc_book_warn=book,warn
+        return warn is None
+
+    def _pc_on_unlock(self):
+        """local_crypto callback: the staff PIN was entered, so the book is readable."""
+        try:
+            self._pc_reload()
+            if self.current=='PC time': self.pc_time_screen()
+        except Exception: self._log_exception('pc_on_unlock')
+
+    def _pc_tick(self):
+        """Every 5 s: refresh the live countdown and raise the expiry overlay."""
+        try:
+            if self._pc_book is not None and self._pc_book_warn is None:
+                expired=session_billing.expired_sessions(self._pc_book)
+                if expired and (self._pc_overlay is None or not self._pc_overlay.winfo_exists()):
+                    self._pc_show_expiry_overlay(expired)
+                elif self._pc_overlay is not None and self._pc_overlay.winfo_exists():
+                    self._pc_refresh_overlay(expired)
+                if self.current=='PC time': self._pc_refresh_active()
+        except Exception: self._log_exception('pc_tick')
+        finally:
+            try: self.after(5000,self._pc_tick)
+            except tk.TclError: pass
+
+    def _pc_refresh_active(self):
+        frame=getattr(self,'_pc_active_frame',None)
+        if frame is None or not frame.winfo_exists(): return
+        for child in list(frame.winfo_children()): child.destroy()
+        self._pc_render_active(frame)
+
+    def _pc_render_active(self,frame):
+        rows=session_billing.active_view(self._pc_book)
+        if not rows:
+            label(frame,'No PCs are running. Start a session above when a customer sits down.',size=12,color=MUTED).pack(anchor='w',padx=20,pady=(4,16))
+            return
+        for row in rows:
+            line=ctk.CTkFrame(frame,fg_color='#121A29',corner_radius=10,border_width=1,border_color=BORDER)
+            line.pack(fill='x',padx=20,pady=(0,8))
+            left=ctk.CTkFrame(line,fg_color='transparent'); left.pack(side='left',fill='x',expand=True,padx=14,pady=8)
+            if row['expired']:
+                state='TIME UP — charge and end the session'
+                color=RED
+            elif row['remaining_minutes'] is None:
+                state=f"Running open-ended • {row['amount_so_far']} so far"
+                color=LIME
+            else:
+                state=f"{row['remaining_minutes']} min left • {row['amount_so_far']} so far"
+                color=LIME if row['remaining_minutes']>5 else RED
+            title=f"{row['pc']}  •  started {row['started_at'][11:16]}"
+            if row['note']: title+=f"  •  {row['note']}"
+            label(left,title,size=13,bold=True).pack(anchor='w')
+            label(left,state,size=12,color=color).pack(anchor='w',pady=(2,0))
+            right=ctk.CTkFrame(line,fg_color='transparent'); right.pack(side='right',padx=10,pady=8)
+            if row['planned_minutes'] is not None:
+                button(right,'+15 min',lambda sid=row['id']:self._pc_extend(sid),ghost=True,width=86).pack(side='left',padx=(0,6))
+            button(right,'End & charge',lambda sid=row['id']:self._pc_end(sid),width=118).pack(side='left')
+
+    def _pc_start(self,pc_entry,note_entry,minutes_entry,open_var,prepaid_entry):
+        if self.busy: return messagebox.showinfo('Please wait','Wait for the current task to finish.',parent=self)
+        if not session_billing.billing_config().get('enabled',True):
+            return messagebox.showerror('PC time is switched off','Turn on “Charge hourly PC time” in Billing settings below first.',parent=self)
+        if not self._pc_reload():
+            return messagebox.showerror('Session timer locked',self._pc_book_warn or 'Enter the staff PIN first.',parent=self)
+        cfg=session_billing.billing_config()
+        try:
+            planned=None
+            if not open_var.get():
+                text=minutes_entry.get().strip()
+                if not text:
+                    raise session_billing.BillingError('Enter minutes, tick "Open-ended", or enter a prepaid amount.')
+                planned=int(text)
+            prepaid=prepaid_entry.get().strip()
+            if prepaid:
+                planned=session_billing.minutes_from_prepaid(prepaid,cfg['rate_per_hour'])
+            session_billing.start_session(self._pc_book,pc_entry.get(),note=note_entry.get(),
+                planned_minutes=planned,rate=cfg['rate_per_hour'],rounding=cfg['rounding'],
+                grace_minutes=cfg['grace_minutes'])
+            session_billing.save_book(self._pc_book)
+            self.status.set(f"Timer started on {pc_entry.get().strip()} • it will warn when time is up")
+            self.pc_time_screen()
+        except (session_billing.BillingError,ValueError) as exc:
+            messagebox.showerror('Could not start session',str(exc),parent=self)
+
+    def _pc_extend(self,session_id):
+        if self.busy: return messagebox.showinfo('Please wait','Wait for the current task to finish.',parent=self)
+        if not self._pc_reload():
+            return messagebox.showerror('Session timer locked',self._pc_book_warn or 'Enter the staff PIN first.',parent=self)
+        try:
+            session_billing.extend_session(self._pc_book,session_id,15)
+            session_billing.save_book(self._pc_book)
+            self.status.set('Session extended by 15 minutes')
+            if self.current=='PC time': self._pc_refresh_active()
+        except session_billing.BillingError as exc:
+            messagebox.showerror('Could not extend',str(exc),parent=self)
+
+    def _pc_end(self,session_id):
+        if self.busy: return messagebox.showinfo('Please wait','Wait for the current task to finish.',parent=self)
+        if not self._pc_reload():
+            return messagebox.showerror('Session timer locked',self._pc_book_warn or 'Enter the staff PIN first.',parent=self)
+        try:
+            session=session_billing.get_session(self._pc_book,session_id)
+        except session_billing.BillingError as exc:
+            messagebox.showerror('Session gone',str(exc),parent=self); return
+        data=settings_store.load_settings()
+        business=self.business_name.get(); currency=str(data.get('currency','R'))
+        def work():
+            return session_billing.settle_and_submit(self._pc_book,session_id,
+                business=business,currency=currency,station=str(data.get('station_name','')))
+        def done(result):
+            session,bill=result
+            session_billing.save_book(self._pc_book)
+            self.status.set(f"PC time charged: {currency}{bill['amount']} for {session['pc']} • recorded as sale {session['id']}")
+            if self.current=='PC time': self.pc_time_screen()
+            self._pc_close_overlay()
+        def failed(error):
+            try: session_billing.save_book(self._pc_book)
+            except Exception: pass
+            messagebox.showerror('Charge not recorded',
+                f'The timer for {session["pc"]} is still running and the charge was NOT recorded.\n\n{error}\n\nFix the problem and press End & charge again.',parent=self)
+            if self.current=='PC time': self._pc_refresh_active()
+        self.job(f"Charging PC time for {session['pc']}…",work,done,error_cb=failed)
+
+    def _pc_close_overlay(self):
+        overlay=getattr(self,'_pc_overlay',None)
+        if overlay is not None and overlay.winfo_exists(): overlay.destroy()
+        self._pc_overlay=None
+
+    def _pc_refresh_overlay(self,rows):
+        overlay=getattr(self,'_pc_overlay',None)
+        if overlay is None or not overlay.winfo_exists(): return
+        body=getattr(self,'_pc_overlay_body',None)
+        if body is None or not body.winfo_exists(): return
+        for child in list(body.winfo_children()): child.destroy()
+        if not rows:
+            self._pc_close_overlay(); return
+        for row in rows:
+            line=ctk.CTkFrame(body,fg_color='#121A29',corner_radius=10,border_width=1,border_color=RED)
+            line.pack(fill='x',padx=18,pady=(0,8))
+            label(line,f"{row['pc']} — time expired • {row['amount_so_far']} so far",size=13,bold=True,color=RED).pack(anchor='w',padx=14,pady=(8,8))
+            button(line,'End & charge',lambda sid=row['id']:self._pc_end(sid),width=130).pack(anchor='w',padx=14,pady=(0,10))
+
+    def _pc_show_expiry_overlay(self,rows):
+        self._pc_close_overlay()
+        overlay=ctk.CTkToplevel(self)
+        overlay.title('Time expired — Café Desk')
+        overlay.geometry('480x420')
+        overlay.attributes('-topmost',True)
+        try: overlay.grab_set()
+        except tk.TclError: pass
+        self._pc_overlay=overlay
+        label(overlay,'⏰ Time expired',size=22,bold=True,color=RED).pack(anchor='w',padx=18,pady=(16,4))
+        label(overlay,'The customer on these PCs has used their paid time. End & charge each session, then dismiss with the staff PIN.',size=12,color=MUTED,wraplength=440,justify='left').pack(anchor='w',padx=18,pady=(0,10))
+        body=ctk.CTkFrame(overlay,fg_color='transparent'); body.pack(fill='x',padx=0,pady=(0,6))
+        self._pc_overlay_body=body
+        self._pc_refresh_overlay(rows)
+        pin_row=ctk.CTkFrame(overlay,fg_color='transparent'); pin_row.pack(fill='x',padx=18,pady=(6,14))
+        pin_entry=entry(pin_row,'Staff PIN to dismiss'); pin_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
+        def dismiss():
+            if not settings_store.pin_is_set():
+                messagebox.showinfo('Set a staff PIN first','Set a staff PIN in AI settings before dismissing the timer alert.',parent=self); return
+            if settings_store.verify_pin(pin_entry.get().strip()):
+                try: local_crypto.note_unlocked(pin_entry.get().strip())
+                except Exception: pass
+                self._pc_close_overlay()
+            else:
+                messagebox.showerror('Wrong PIN','That PIN does not match. The alert stays until staff dismiss it.',parent=self)
+        button(pin_row,'Dismiss',dismiss,width=110).pack(side='left')
+        overlay.protocol('WM_DELETE_WINDOW',lambda:None)  # No X-button escape: staff PIN only.
+
+    def _os_account_check(self):
+        """One-shot startup warning when Café Desk runs as a Windows Administrator (P0 #3)."""
+        try:
+            if os_account.admin_account_detected():
+                messagebox.showwarning('Running as Administrator',os_account.warning_message(),parent=self)
+        except Exception: self._log_exception('os_account_check')
+
+    def pc_time_screen(self):
+        self.heading(self.body,'PC time','Charge hourly PC use. Start a timer when a customer sits down — Café Desk warns at expiry and records the charge as a sale.')
+        cfg=session_billing.billing_config()
+        if not cfg.get('enabled',True):
+            box=card(self.body); box.pack(fill='x')
+            label(box,'PC time is switched off',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
+            label(box,'Turn it on below to charge hourly PC use. While it is off, new timers cannot be started — sessions already running stay visible so you can still end and charge them.',size=12,color=MUTED,justify='left').pack(anchor='w',padx=20,pady=(0,12))
+        if self._pc_book_warn:
+            box=card(self.body); box.pack(fill='x',pady=(0,12))
+            label(box,'Session timer is locked',size=16,bold=True,color=RED).pack(anchor='w',padx=20,pady=(18,5))
+            label(box,self._pc_book_warn+'\nEnter the staff PIN (any staff action) and this screen will unlock.',size=12,color=MUTED,justify='left').pack(anchor='w',padx=20,pady=(0,16))
+        if cfg.get('enabled',True):
+            start_box=card(self.body); start_box.pack(fill='x',pady=(0,12))
+            label(start_box,'Start a session',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
+            label(start_box,f"Rate: {cfg['rate_per_hour']} per hour • rounding: {cfg['rounding']} • grace: {cfg['grace_minutes']} min. Change these below.",size=12,color=MUTED,justify='left').pack(anchor='w',padx=20,pady=(0,10))
+            form=ctk.CTkFrame(start_box,fg_color='transparent'); form.pack(fill='x',padx=20,pady=(0,6))
+            pc_entry=entry(form,'PC name (e.g. PC 1)'); pc_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
+            note_entry=entry(form,'Customer note (optional)'); note_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
+            minutes_entry=entry(form,'Minutes'); minutes_entry.configure(width=90); minutes_entry.pack(side='left',padx=(0,8))
+            prepaid_entry=entry(form,'or prepaid R'); prepaid_entry.configure(width=110); prepaid_entry.pack(side='left',padx=(0,8))
+            open_var=ctk.BooleanVar(value=False)
+            ctk.CTkCheckBox(form,text='Open-ended',variable=open_var).pack(side='left')
+            action_row(start_box,primary=(('Start timer',lambda:self._pc_start(pc_entry,note_entry,minutes_entry,open_var,prepaid_entry)),),pady=(6,16))
+        active_box=card(self.body); active_box.pack(fill='x',pady=(0,12))
+        label(active_box,'Running now',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
+        frame=ctk.CTkFrame(active_box,fg_color='transparent'); frame.pack(fill='x',pady=(0,8))
+        self._pc_active_frame=frame
+        if not self._pc_book_warn: self._pc_render_active(frame)
+        history_box=card(self.body); history_box.pack(fill='x',pady=(0,12))
+        label(history_box,'Recently settled',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
+        if self._pc_book_warn:
+            label(history_box,'Unlock the staff PIN to see settled sessions.',size=12,color=MUTED).pack(anchor='w',padx=20,pady=(0,16))
+        else:
+            settled=session_billing.history(self._pc_book,limit=10)
+            if not settled:
+                label(history_box,'No settled sessions yet. Ended sessions appear here with their sale reference.',size=12,color=MUTED).pack(anchor='w',padx=20,pady=(0,16))
+            for s in settled:
+                ref=f" • sale {s['sale_id']}" if s.get('sale_id') else ''
+                label(history_box,f"{s['pc']} • {s.get('ended_at','')[5:16]} • {s.get('ended_reason','')}{ref}",size=12,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
+        cfg_box=card(self.body); cfg_box.pack(fill='x',pady=(0,12))
+        label(cfg_box,'Billing settings',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
+        enabled_var=ctk.BooleanVar(value=bool(cfg.get('enabled',True)))
+        ctk.CTkCheckBox(cfg_box,text='Charge hourly PC time',variable=enabled_var).pack(anchor='w',padx=20,pady=(0,8))
+        rate_entry=entry(cfg_box,'Rate per hour'); rate_entry.insert(0,str(cfg['rate_per_hour'])); rate_entry.pack(fill='x',padx=20,pady=(0,8))
+        round_var=ctk.StringVar(value=str(cfg['rounding']))
+        ctk.CTkOptionMenu(cfg_box,values=['minute','15min','hour'],variable=round_var,width=180).pack(anchor='w',padx=20,pady=(0,8))
+        grace_entry=entry(cfg_box,'Grace minutes (free at the start)'); grace_entry.insert(0,str(cfg['grace_minutes'])); grace_entry.pack(fill='x',padx=20,pady=(0,8))
+        def save_cfg():
+            try:
+                settings_store.save_pc_billing(enabled_var.get(),rate_entry.get(),round_var.get(),grace_entry.get())
+                messagebox.showinfo('Billing settings saved','New sessions use these settings. Running sessions keep the rate they started with.',parent=self)
+                self.pc_time_screen()
+            except (ValueError,OSError) as exc: messagebox.showerror('Could not save settings',str(exc),parent=self)
+        action_row(cfg_box,primary=(('Save billing settings',save_cfg),),pady=(4,16))
+
     def ocr_screen_part(self):
         show_ocr(self,self.body,card,label,button)
     def create_shell(self):
@@ -1710,7 +1968,7 @@ class CafeDesk(ctk.CTk):
         info=ctk.CTkFrame(side,fg_color='#273248',corner_radius=12); info.pack(side='bottom',fill='x',padx=15,pady=12)
         label(info,'PRIVATE BY DEFAULT',size=10,bold=True,color='#B9FF70').pack(anchor='w',padx=13,pady=(12,3)); label(info,'Files stay on this computer\nunless you choose AI.\nUsage stats are opt-in.',size=11,color='#B9C7DC',justify='left').pack(anchor='w',padx=13,pady=(0,12))
         nav=ctk.CTkScrollableFrame(side,fg_color='transparent',corner_radius=0);nav.pack(side='top',fill='both',expand=True,padx=(6,0))
-        for name,icon in [('Home','⌂'),('Price list','≡'),('PDF tools','▤'),('Bluetooth files',None),('Print station','⎙'),('Scan & images','▧'),('A4 picture sheets','▦'),('Career documents','✎'),('Cards & invitations','▭'),('Forms creator','⊞'),('Receipts','▣'),('Sales reports','▧'),('Price settings','≡'),('Business settings','⚙'),('AI settings','✦'),('Projects & recovery','▣'),('About & contact','ⓘ'),('Help & privacy','?')]:
+        for name,icon in [('Home','⌂'),('Price list','≡'),('PDF tools','▤'),('Bluetooth files',None),('Print station','⎙'),('Scan & images','▧'),('A4 picture sheets','▦'),('Career documents','✎'),('Cards & invitations','▭'),('Forms creator','⊞'),('Receipts','▣'),('PC time','◔'),('Sales reports','▧'),('Price settings','≡'),('Business settings','⚙'),('AI settings','✦'),('Projects & recovery','▣'),('About & contact','ⓘ'),('Help & privacy','?')]:
             btn_kw={'image':self.icon_images['bluetooth_nav_muted'],'compound':'left','text':f' {name}'} if icon is None else {'text':f'{icon}   {name}'}
             b=ctk.CTkButton(nav,height=38,anchor='w',corner_radius=10,fg_color='transparent',hover_color='#303C55',text_color='#C4D0E5',font=ctk.CTkFont(family=FONT,size=13,weight='bold'),command=lambda n=name:self.show(n),**btn_kw); b.pack(fill='x',padx=(5,4),pady=2); self.nav_buttons[name]=b
         main=ctk.CTkFrame(self,fg_color='transparent'); main.grid(row=0,column=1,sticky='nsew'); main.grid_rowconfigure(1,weight=1); main.grid_columnconfigure(0,weight=1)
@@ -1739,7 +1997,7 @@ class CafeDesk(ctk.CTk):
         self._update_progress_mode='determinate'
         footer=ctk.CTkFrame(main,fg_color='transparent',height=25); footer.grid(row=3,column=0,sticky='ew',padx=30,pady=(0,10)); label(footer,'●',size=10,color='#B9FF70').pack(side='left',padx=(0,5)); ctk.CTkLabel(footer,textvariable=self.status,text_color=MUTED,font=ctk.CTkFont(family=FONT,size=11)).pack(side='left')
     def show(self,name):
-        if name in ('Business settings','Price settings','AI settings','Sales reports') and not self.require_staff(): return
+        if name in ('Business settings','Price settings','AI settings','Sales reports','PC time') and not self.require_staff(): return
         if self.current=='Scan & images' and self.ocr_editor and self.ocr_editor.winfo_exists(): self.ocr_text=self.ocr_editor.get('1.0','end-1c')
         self.ocr_editor=None
         if self.current=='Career documents':
@@ -1761,7 +2019,7 @@ class CafeDesk(ctk.CTk):
         if getattr(self,'print_station',None) is not None: self.print_station.view=None
         for child in self.container.winfo_children(): safe_destroy(child)
         self.body=ctk.CTkScrollableFrame(self.container,fg_color='transparent',corner_radius=0); self.body.pack(fill='both',expand=True)
-        {'Home':self.home,'Projects & recovery':self.projects_screen,'Help & privacy':self.help_screen,'About & contact':self.about_screen,'Price list':self.price_list_screen,'PDF tools':self.pdf_screen,'Bluetooth files':self.bluetooth_screen,'Print station':lambda:print_ui.show_print_station(self,self.body,card,label,button,entry),'Scan & images':self.scan_screen,'A4 picture sheets':lambda:PictureSheet(self,self.body,card,label,button),'Career documents':self.career_screen,'Cards & invitations':lambda:show_cards(self,self.body,card,label,button,entry),'Forms creator':lambda:show_forms(self,self.body,card,label,button,entry),'Receipts':self.receipt_screen,'Sales reports':lambda:show_reports(self,self.body,card,label,button,entry),'Price settings':self.price_screen,'Business settings':self.business_screen,'AI settings':self.settings_screen}[name]()
+        {'Home':self.home,'Projects & recovery':self.projects_screen,'Help & privacy':self.help_screen,'About & contact':self.about_screen,'Price list':self.price_list_screen,'PDF tools':self.pdf_screen,'Bluetooth files':self.bluetooth_screen,'Print station':lambda:print_ui.show_print_station(self,self.body,card,label,button,entry),'Scan & images':self.scan_screen,'A4 picture sheets':lambda:PictureSheet(self,self.body,card,label,button),'Career documents':self.career_screen,'Cards & invitations':lambda:show_cards(self,self.body,card,label,button,entry),'Forms creator':lambda:show_forms(self,self.body,card,label,button,entry),'Receipts':self.receipt_screen,'PC time':self.pc_time_screen,'Sales reports':lambda:show_reports(self,self.body,card,label,button,entry),'Price settings':self.price_screen,'Business settings':self.business_screen,'AI settings':self.settings_screen}[name]()
         self._note_screen_visit(name)
 
     def _note_screen_visit(self, screen_name):
