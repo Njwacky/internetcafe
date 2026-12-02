@@ -22,8 +22,8 @@ def _vault_path(target):
     return Path(target).with_name(Path(target).name+'.vault')
 
 
-def _decrypt_to(source,target):
-    """Decrypt a sealed file to `target` (hardened). Returns the plaintext bytes.
+def _open_sealed_file(source):
+    """Open a sealed file to plaintext bytes, searching both key locations.
 
     Searches the file's own directory first, then the Café Desk data folder:
     live vaults are sealed beside the database, while backups are sealed with
@@ -51,6 +51,12 @@ def _decrypt_to(source,target):
         if locked is not None:
             raise SalesStoreError(str(locked)) from locked
         raise SalesStoreError('Sealed sales data could not be opened on this computer: '+str(foreign)+' Restore a backup from Sales reports if one is available.') from foreign
+    return blob
+
+
+def _decrypt_to(source,target):
+    """Decrypt a sealed file to `target` (hardened). Returns the plaintext bytes."""
+    blob=_open_sealed_file(source)
     fd,tmp=tempfile.mkstemp(prefix='.sales-',suffix='.sqlite3',dir=str(Path(target).parent))
     try:
         with os.fdopen(fd,'wb') as fh: fh.write(blob)
@@ -63,32 +69,31 @@ def _decrypt_to(source,target):
 
 
 def _materialise_vault(target):
-    """Open-time at-rest decryption (P0 audit fix #2). Returns the path to open.
+    """Open-time at-rest decryption (P0 audit fix #2). Returns `(path, mem_bytes)`.
 
-    Two sealed layouts are supported:
+    Exactly one element of the result is set:
     * Live database: `sales.sqlite3.vault` holds the seal; after a clean close the
-      plaintext `sales.sqlite3` is gone, so it is restored from the vault here.
-    * Sealed backup: the backup file itself is sealed (see `backup_database`); it
-      is decrypted to a throwaway working copy so reports/exports can read it
-      without ever leaving plaintext beside the backup.
+      plaintext `sales.sqlite3` is gone, so it is restored from the vault and its
+      path is returned (the working file is meant to persist while running).
+    * Sealed backup: the backup file itself is sealed (see `backup_database`).
+      Its plaintext is returned as bytes so `connect()` can open an IN-MEMORY
+      database — no plaintext copy of a backup is ever left on disk.
+    * Plain file: the path is returned unchanged (legacy plaintext).
     """
     target=Path(target)
     vault=_vault_path(target)
     if vault.is_file() and not target.exists():
         _decrypt_to(vault,target)
-        return target
+        return target,None
     if target.is_file():
         try:
-            if local_crypto.is_sealed(target.read_bytes()):
-                fd,tmp=tempfile.mkstemp(prefix='.backup-',suffix='.sqlite3',dir=str(target.parent))
-                os.close(fd); os.unlink(tmp)
-                _decrypt_to(target,tmp)
-                return Path(tmp)
-        except SalesStoreError:
-            raise
+            with open(target,'rb') as fh:
+                head=fh.read(len(local_crypto.MAGIC))
+            if local_crypto.is_sealed(head):
+                return None,_open_sealed_file(target)
         except OSError:
             pass
-    return target
+    return target,None
 
 
 def seal_database(path=None,remove_plaintext=False):
@@ -144,11 +149,16 @@ def _database_error(exc,target):
 
 def connect(path=None,timeout=10):
     target=Path(path or db_path()); target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-    target=_materialise_vault(target)  # Decrypt sealed vault/backup to a working file.
+    working,mem_bytes=_materialise_vault(target)  # Decrypt sealed vault/backup.
     try:
-        conn=sqlite3.connect(target,timeout=timeout)
-        try: settings_store._harden(target)
-        except Exception: pass
+        if mem_bytes is not None:
+            # Sealed backup: open in memory so no plaintext copy hits the disk.
+            conn=sqlite3.connect(':memory:',timeout=timeout)
+            conn.deserialize(mem_bytes)
+        else:
+            conn=sqlite3.connect(working,timeout=timeout)
+            try: settings_store._harden(working)
+            except Exception: pass
         conn.execute('PRAGMA foreign_keys=ON')
         conn.execute(f'PRAGMA busy_timeout={int(max(0,timeout)*1000)}')
         conn.execute('''CREATE TABLE IF NOT EXISTS sales (

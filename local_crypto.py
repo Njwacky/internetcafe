@@ -149,40 +149,69 @@ def _dpapi_available() -> bool:
 
 
 def _dpapi_protect(raw: bytes) -> bytes:
+    """Wrap `raw` with Windows DPAPI for the current user (win32 only).
+
+    Must pass real ``DATA_BLOB`` structs — the same proven pattern as
+    ``ai_key_store._dpapi``. Passing raw buffers here previously corrupted
+    memory / crashed the process on Windows (audit re-check, 2026-12-02).
+    """
     import ctypes
-    import ctypes.wintypes
-    buf_in = ctypes.create_string_buffer(raw, len(raw))
-    desc = ctypes.c_wchar_p('CafeDesk sealed store')
-    out = ctypes.c_void_p()
-    out_len = ctypes.wintypes.DWORD()
-    blob = ctypes.c_buffer(_DPAPI_ENTROPY)
+    from ctypes import wintypes
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [('cbData', wintypes.DWORD),
+                    ('pbData', ctypes.POINTER(ctypes.c_char))]
+
+    def blob(raw_bytes: bytes):
+        buf = ctypes.create_string_buffer(raw_bytes, len(raw_bytes))
+        return DATA_BLOB(len(raw_bytes),
+                         ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+
+    data_in, _keep1 = blob(raw)
+    entropy, _keep2 = blob(_DPAPI_ENTROPY)
+    data_out = DATA_BLOB()
+    CRYPTPROTECT_UI_FORBIDDEN = 0x01
     ok = ctypes.windll.crypt32.CryptProtectData(
-        ctypes.byref(ctypes.c_buffer(raw)), desc, blob, len(blob), None, 0,
-        ctypes.byref(out), ctypes.byref(out_len))
-    if not ok or not out.value:
+        ctypes.byref(data_in), ctypes.c_wchar_p('CafeDesk sealed store'),
+        ctypes.byref(entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN,
+        ctypes.byref(data_out))
+    if not ok:
         raise SealedError('Windows DPAPI refused to wrap the key.')
     try:
-        return ctypes.string_at(out.value, out_len.value)
+        return ctypes.string_at(data_out.pbData, data_out.cbData)
     finally:
-        ctypes.windll.kernel32.LocalFree(out)
+        ctypes.windll.kernel32.LocalFree(
+            ctypes.cast(data_out.pbData, ctypes.c_void_p))
 
 
 def _dpapi_unprotect(blob: bytes) -> bytes:
+    """Unwrap a DPAPI blob created by `_dpapi_protect` (win32 only)."""
     import ctypes
-    import ctypes.wintypes
-    out = ctypes.c_void_p()
-    out_len = ctypes.wintypes.DWORD()
-    blob_in = ctypes.c_buffer(bytes(blob))
-    entropy = ctypes.c_buffer(_DPAPI_ENTROPY)
+    from ctypes import wintypes
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [('cbData', wintypes.DWORD),
+                    ('pbData', ctypes.POINTER(ctypes.c_char))]
+
+    def as_blob(raw_bytes: bytes):
+        buf = ctypes.create_string_buffer(raw_bytes, len(raw_bytes))
+        return DATA_BLOB(len(raw_bytes),
+                         ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+
+    data_in, _keep1 = as_blob(bytes(blob))
+    entropy, _keep2 = as_blob(_DPAPI_ENTROPY)
+    data_out = DATA_BLOB()
+    CRYPTPROTECT_UI_FORBIDDEN = 0x01
     ok = ctypes.windll.crypt32.CryptUnprotectData(
-        ctypes.byref(blob_in), None, entropy, len(entropy), None, 0,
-        ctypes.byref(out), ctypes.byref(out_len))
-    if not ok or not out.value:
+        ctypes.byref(data_in), None, ctypes.byref(entropy), None, None,
+        CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(data_out))
+    if not ok:
         raise SealedError('This data was sealed for a different Windows user account.')
     try:
-        return ctypes.string_at(out.value, out_len.value)
+        return ctypes.string_at(data_out.pbData, data_out.cbData)
     finally:
-        ctypes.windll.kernel32.LocalFree(out)
+        ctypes.windll.kernel32.LocalFree(
+            ctypes.cast(data_out.pbData, ctypes.c_void_p))
 
 
 # ------------------------------------------------------------- pin kek cache ---

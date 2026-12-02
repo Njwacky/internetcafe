@@ -103,7 +103,17 @@ def show_reports(app,parent,card,label,button,entry):
         if pending and not messagebox.askyesno('Pending sales are not included',f'{pending} saved-sale retry file(s) are not part of a database-only backup. Retry them first, or also back up the full local Café Desk folder. Continue with confirmed sales only?',parent=app):return
         path=filedialog.asksaveasfilename(parent=app,defaultextension='.sqlite3',filetypes=[('SQLite backup','*.sqlite3 *.db')],initialfile=f'sales-backup-{date.today().isoformat()}.sqlite3')
         if path:
-            app.job('Backing up sales database…',lambda:sales_store.backup_database(path),lambda _:messagebox.showinfo('Backup saved',f'Sales database backup saved to:\n{path}',parent=app))
+            app.job('Backing up sales database…',lambda:sales_store.backup_database(path),lambda _:messagebox.showinfo('Backup saved',f'Sales database backup (encrypted) saved to:\n{path}\n\nIt can only be merged back on this computer. Use “Export for transfer” to move sales to another PC.',parent=app))
+
+    def export_for_transfer():
+        # Sealed backups are deliberately unreadable on other PCs; this is the
+        # plain-file path the merge error message points staff to.
+        path=filedialog.asksaveasfilename(parent=app,defaultextension='.sqlite3',filetypes=[('SQLite file for transfer','*.sqlite3 *.db')],initialfile=f'sales-transfer-{date.today().isoformat()}.sqlite3')
+        if not path:return
+        def _do(): sales_store.export_database_unsealed(path)
+        def _done(_): messagebox.showinfo('Export ready',f'UNENCRYPTED sales file saved to:\n{path}\n\nIt contains customer names and service details. Move it over a trusted channel (USB or your LAN folder), merge it on the other PC, then delete it.',parent=app)
+        def _fail(err): messagebox.showerror('Could not export sales',f'No transfer file was created.\n\n{err}',parent=app)
+        app.job('Exporting sales for transfer…',_do,_done,error_cb=_fail)
 
     def merge_other_pc():
         src=filedialog.askopenfilename(
@@ -195,6 +205,7 @@ def show_reports(app,parent,card,label,button,entry):
             else:messagebox.showinfo('Pending sales checked',text+'\nExisting or voided references were not counted twice.',parent=app)
         app.job('Retrying saved sales…',sales_outbox.retry_pending,done)
     button(quick,'Retry pending saved sales',retry_pending,secondary=True,width=220,height=32).pack(side='left',padx=(12,0))
+    button(quick,'Export for transfer',export_for_transfer,secondary=True,width=175,height=32).pack(side='left',padx=(12,0))
 
     actions=ctk.CTkFrame(result,fg_color='transparent');actions.pack(fill='x',padx=20,pady=(0,8))
     button(actions,'Export CSV',export,secondary=True,width=130).pack(side='left',padx=(0,8))

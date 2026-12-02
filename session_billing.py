@@ -96,15 +96,18 @@ def compute_bill(started_at, ended_at, rate_per_hour: str = DEFAULT_RATE,
     end = _parse(ended_at, 'Session end')
     if end < start:
         end = start
-    rate = Decimal(str(rate_per_hour or '0'))
+    try:
+        rate = Decimal(str(rate_per_hour or '0'))
+    except Exception as exc:  # Decimal('abc') raises InvalidOperation, not ValueError
+        raise BillingError('The hourly rate must be a number between 0 and 1000000.') from exc
     if not rate.is_finite() or rate < 0 or rate > 1000000:
         raise BillingError('The hourly rate must be a number between 0 and 1000000.')
     seconds = max(0.0, (end - start).total_seconds() - max(0, int(grace_minutes)) * 60)
     minutes = int(-(-seconds // 60))  # ceil to whole minutes
     if rounding == '15min':
-        billable = int(-(-minutes / 15)) * 15 if minutes else 0
+        billable = ((minutes + 14) // 15) * 15 if minutes else 0
     elif rounding == 'hour':
-        billable = int(-(-minutes / 60)) * 60 if minutes else 0
+        billable = ((minutes + 59) // 60) * 60 if minutes else 0
     elif rounding == 'minute':
         billable = minutes
     else:
@@ -126,26 +129,37 @@ def fresh_book() -> dict:
     return {'format': 'cafedesk-pc-sessions-1', 'seq': 0, 'sessions': []}
 
 
-def load_book() -> tuple[dict, str | None]:
-    """Load the sealed session book; returns (book, warning_or_None)."""
+def load_book() -> tuple[dict, str | None, bool]:
+    """Load the sealed session book; returns (book, warning_or_None, pin_locked).
+
+    `pin_locked` is True only while the book is PIN-wrapped and the staff PIN
+    has not been entered — in that case the returned book is a fresh placeholder
+    that must NOT be saved (it would destroy the real timers). Other warnings
+    (damaged/foreign/tampered file) return a fresh but *usable* book: the first
+    successful save replaces the unreadable file, so the feature self-heals.
+    """
     path = book_path()
     try:
         blob = path.read_bytes()
     except FileNotFoundError:
-        return fresh_book(), None
+        return fresh_book(), None, False
     except OSError as exc:
-        return fresh_book(), f'Session timer file unreadable ({exc}).'
+        # Unreadable (permissions/lock): block saves so a fresh placeholder can
+        # never overwrite real timers we simply failed to read this time.
+        return fresh_book(), f'Session timer file unreadable ({exc}).', True
     try:
         plain = local_crypto.open_sealed_bytes(blob, base_dir=path.parent)
         data = json.loads(plain.decode('utf-8'))
         if not isinstance(data, dict) or not isinstance(data.get('sessions'), list):
             raise ValueError('bad structure')
         data.setdefault('seq', len(data['sessions']))
-        return data, None
+        return data, None, False
     except local_crypto.VaultLocked as exc:
-        return fresh_book(), str(exc)
-    except (OSError, ValueError, UnicodeDecodeError) as exc:
-        return fresh_book(), f'Session timer history was unreadable ({exc}); starting fresh.'
+        return fresh_book(), str(exc), True
+    except (local_crypto.SealedError, OSError, ValueError, UnicodeDecodeError) as exc:
+        # SealedError covers tampered/foreign envelopes — never let it escape:
+        # load_book runs during app startup and must not crash the launch.
+        return fresh_book(), f'Session timer history was unreadable ({exc}); starting fresh.', False
 
 
 def save_book(book: dict) -> None:
@@ -226,7 +240,12 @@ def extend_session(book: dict, session_id: str, minutes: int) -> dict:
     minutes = int(minutes)
     if not 1 <= minutes <= 24 * 60:
         raise BillingError('Extend by 1 minute to 24 hours.')
-    session['planned_minutes'] = min(24 * 60, int(session['planned_minutes']) + minutes)
+    total = int(session['planned_minutes']) + minutes
+    if total > 24 * 60:
+        # Refuse instead of silently clamping: the UI reports "extended by 15
+        # minutes", so the session length must actually change.
+        raise BillingError('A session can run at most 24 hours. End it and start a new session instead.')
+    session['planned_minutes'] = total
     return session
 
 

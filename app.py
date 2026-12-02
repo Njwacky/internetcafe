@@ -150,8 +150,8 @@ class CafeDesk(ctk.CTk):
         except Exception: pass
         try: settings_store.ensure_sealed()  # Upgrade a legacy plaintext settings.json to sealed-at-rest.
         except Exception: pass
-        self._pc_book,self._pc_book_warn=session_billing.load_book()
-        local_crypto.on_unlock(self._pc_on_unlock); self._pc_overlay=None; self._pc_overlay_rows=[]
+        self._pc_book,self._pc_book_warn,self._pc_book_locked=session_billing.load_book()
+        local_crypto.on_unlock(self._pc_on_unlock); self._pc_overlay=None
         self.update_clock(); self.after(100,self.poll_events); self.after(5000,self.check_idle); self.after(60000,self.recovery_tick); self.after(45000,self._telemetry_tick); self.after(12000,self.remote_entitlement_tick); self.after(1200,self._consume_startup_update_notice); self.after(3500,self.remote_update_tick); self.after(2500,self._os_account_check); self.after(4000,self._pc_tick)
         try:
             self._telemetry_enabled=settings_store.telemetry_enabled()
@@ -659,7 +659,7 @@ class CafeDesk(ctk.CTk):
         self.staff_unlocked=False; self._set_key_memory(''); self.ai_generation+=1; self.update_lock_button()
         try: local_crypto.forget_pins()  # Re-lock PIN-sealed sales/recovery data too.
         except Exception: pass
-        if self.current in ('Business settings','Price settings','AI settings','Sales reports'): self.show('Home')
+        if self.current in ('Business settings','Price settings','AI settings','Sales reports','PC time'): self.show('Home')
         self.status.set('Staff access locked • session API key cleared')
     def _career_snapshot(self):
         if self.current=='Career documents': self.sync_career_entries()
@@ -1722,10 +1722,15 @@ class CafeDesk(ctk.CTk):
     # expiry, block the counter with a staff-PIN overlay, and record the charge
     # as a normal sale so usage is provable in Sales reports.
     def _pc_reload(self):
-        """Reload the sealed session book; False when it is still PIN-locked."""
-        book,warn=session_billing.load_book()
-        self._pc_book,self._pc_book_warn=book,warn
-        return warn is None
+        """Reload the sealed session book; False only while it is PIN-locked.
+
+        A damaged/foreign history file returns a usable fresh book (with a
+        warning) so the feature self-heals on the next save; a PIN-locked book
+        returns False and must never be saved over.
+        """
+        book,warn,locked=session_billing.load_book()
+        self._pc_book,self._pc_book_warn,self._pc_book_locked=book,warn,locked
+        return not locked
 
     def _pc_on_unlock(self):
         """local_crypto callback: the staff PIN was entered, so the book is readable."""
@@ -1737,7 +1742,7 @@ class CafeDesk(ctk.CTk):
     def _pc_tick(self):
         """Every 5 s: refresh the live countdown and raise the expiry overlay."""
         try:
-            if self._pc_book is not None and self._pc_book_warn is None:
+            if self._pc_book is not None and not getattr(self,'_pc_book_locked',True):
                 expired=session_billing.expired_sessions(self._pc_book)
                 if expired and (self._pc_overlay is None or not self._pc_overlay.winfo_exists()):
                     self._pc_show_expiry_overlay(expired)
@@ -1784,11 +1789,11 @@ class CafeDesk(ctk.CTk):
 
     def _pc_start(self,pc_entry,note_entry,minutes_entry,open_var,prepaid_entry):
         if self.busy: return messagebox.showinfo('Please wait','Wait for the current task to finish.',parent=self)
-        if not session_billing.billing_config().get('enabled',True):
+        cfg=session_billing.billing_config()
+        if not cfg.get('enabled',True):
             return messagebox.showerror('PC time is switched off','Turn on “Charge hourly PC time” in Billing settings below first.',parent=self)
         if not self._pc_reload():
-            return messagebox.showerror('Session timer locked',self._pc_book_warn or 'Enter the staff PIN first.',parent=self)
-        cfg=session_billing.billing_config()
+            return messagebox.showerror('Session timer unavailable',self._pc_book_warn or 'Enter the staff PIN first.',parent=self)
         try:
             planned=None
             if not open_var.get():
@@ -1811,7 +1816,7 @@ class CafeDesk(ctk.CTk):
     def _pc_extend(self,session_id):
         if self.busy: return messagebox.showinfo('Please wait','Wait for the current task to finish.',parent=self)
         if not self._pc_reload():
-            return messagebox.showerror('Session timer locked',self._pc_book_warn or 'Enter the staff PIN first.',parent=self)
+            return messagebox.showerror('Session timer unavailable',self._pc_book_warn or 'Enter the staff PIN first.',parent=self)
         try:
             session_billing.extend_session(self._pc_book,session_id,15)
             session_billing.save_book(self._pc_book)
@@ -1823,7 +1828,7 @@ class CafeDesk(ctk.CTk):
     def _pc_end(self,session_id):
         if self.busy: return messagebox.showinfo('Please wait','Wait for the current task to finish.',parent=self)
         if not self._pc_reload():
-            return messagebox.showerror('Session timer locked',self._pc_book_warn or 'Enter the staff PIN first.',parent=self)
+            return messagebox.showerror('Session timer unavailable',self._pc_book_warn or 'Enter the staff PIN first.',parent=self)
         try:
             session=session_billing.get_session(self._pc_book,session_id)
         except session_billing.BillingError as exc:
@@ -1881,7 +1886,7 @@ class CafeDesk(ctk.CTk):
         self._pc_overlay_body=body
         self._pc_refresh_overlay(rows)
         pin_row=ctk.CTkFrame(overlay,fg_color='transparent'); pin_row.pack(fill='x',padx=18,pady=(6,14))
-        pin_entry=entry(pin_row,'Staff PIN to dismiss'); pin_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
+        pin_entry=entry(pin_row,'Staff PIN to dismiss',show='*'); pin_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
         def dismiss():
             if not settings_store.pin_is_set():
                 messagebox.showinfo('Set a staff PIN first','Set a staff PIN in AI settings before dismissing the timer alert.',parent=self); return
@@ -1908,11 +1913,15 @@ class CafeDesk(ctk.CTk):
             box=card(self.body); box.pack(fill='x')
             label(box,'PC time is switched off',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
             label(box,'Turn it on below to charge hourly PC use. While it is off, new timers cannot be started — sessions already running stay visible so you can still end and charge them.',size=12,color=MUTED,justify='left').pack(anchor='w',padx=20,pady=(0,12))
-        if self._pc_book_warn:
+        if self._pc_book_warn and self._pc_book_locked:
             box=card(self.body); box.pack(fill='x',pady=(0,12))
             label(box,'Session timer is locked',size=16,bold=True,color=RED).pack(anchor='w',padx=20,pady=(18,5))
-            label(box,self._pc_book_warn+'\nEnter the staff PIN (any staff action) and this screen will unlock.',size=12,color=MUTED,justify='left').pack(anchor='w',padx=20,pady=(0,16))
-        if cfg.get('enabled',True):
+            label(box,self._pc_book_warn,size=12,color=MUTED,justify='left').pack(anchor='w',padx=20,pady=(0,16))
+        elif self._pc_book_warn:
+            box=card(self.body); box.pack(fill='x',pady=(0,12))
+            label(box,'Session timer history was reset',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
+            label(box,self._pc_book_warn+'\nNew timers save normally from now on.',size=12,color=MUTED,justify='left').pack(anchor='w',padx=20,pady=(0,12))
+        if cfg.get('enabled',True) and not self._pc_book_locked:
             start_box=card(self.body); start_box.pack(fill='x',pady=(0,12))
             label(start_box,'Start a session',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
             label(start_box,f"Rate: {cfg['rate_per_hour']} per hour • rounding: {cfg['rounding']} • grace: {cfg['grace_minutes']} min. Change these below.",size=12,color=MUTED,justify='left').pack(anchor='w',padx=20,pady=(0,10))
@@ -1928,11 +1937,11 @@ class CafeDesk(ctk.CTk):
         label(active_box,'Running now',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
         frame=ctk.CTkFrame(active_box,fg_color='transparent'); frame.pack(fill='x',pady=(0,8))
         self._pc_active_frame=frame
-        if not self._pc_book_warn: self._pc_render_active(frame)
+        if not self._pc_book_locked: self._pc_render_active(frame)
         history_box=card(self.body); history_box.pack(fill='x',pady=(0,12))
         label(history_box,'Recently settled',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
-        if self._pc_book_warn:
-            label(history_box,'Unlock the staff PIN to see settled sessions.',size=12,color=MUTED).pack(anchor='w',padx=20,pady=(0,16))
+        if self._pc_book_locked:
+            label(history_box,'Session timer history is unavailable right now — see the message above.',size=12,color=MUTED).pack(anchor='w',padx=20,pady=(0,16))
         else:
             settled=session_billing.history(self._pc_book,limit=10)
             if not settled:
