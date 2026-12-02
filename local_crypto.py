@@ -29,7 +29,7 @@ Design (envelope encryption, one independent wrap per key source):
 * Legacy plaintext files are still readable (magic-byte auto-detection), so
   upgrades are non-destructive; the next write seals them.
 
-Limitations (documented honestly in README "Security limitations"):
+Limitations (documented honestly in README, "Local encryption limitations"):
 * An attacker who can run code inside the unlocked app process can read
   whatever the app can read — same as every file-level encryption scheme.
 * When no PIN is set, protection relies on the OS user binding (DPAPI) or the

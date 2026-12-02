@@ -1165,7 +1165,7 @@ class CafeDesk(ctk.CTk):
         label(manual_banner,'Open the complete formatted HTML handbook (all 19 sidebar tools, 5-minute shop setup, 30-second pitch & printable A4 handout) locally in your browser.',size=12,color=MUTED,wraplength=740,justify='left').pack(anchor='w',padx=18,pady=(0,10))
         button(manual_banner,'Open Full Manual & Sales Guide (HTML)  ↗',self.open_user_manual,fg_color=LIME,hover_color='#A9EB65',text_color='#142018').pack(anchor='w',padx=18,pady=(0,15))
         self._build_notice_card()
-        sections=[('1  Set prices','A staff member opens Price settings, enters each service and price (include units such as per page), and saves. Everyone can view the read-only Price list.'),('2  Create a CV','Open Career documents, choose a template, add details and optionally a photo. Create the draft, edit it, then save a PDF or a project to continue later.'),('3  Merge PDFs','In the CV screen, add the draft to PDF merge, or open PDF tools and add existing PDFs. Arrange them and save the merged file.'),('4  Scan and extract text','Open Scan & images. On Windows, find and select a WIA scanner, scan each page and save a PDF. Alternatively use your scanner app. Preview selected images and extract English text with Tesseract OCR (direct download link below).'),('5  Print photos','Open A4 picture sheets, add pictures and choose a layout or custom dimensions. Save the PDF, then print from your PDF viewer at actual size.'),('6  Receipts and reports','Successfully saved customer exports automatically appear in Receipts and sales totals. Saving a receipt records manual lines too. Unsaved drafts and temporary files never count. Sales reports offer Today and This month. Payment and tax are not tracked.'),('7  Finish with a customer','Use Next customer to clear the current workspace, temporary merge files and recovery copies and lock staff. Saved files and originals stay on the computer.')]
+        sections=[('1  Set prices','A staff member opens Price settings, enters each service and price (include units such as per page), and saves. Everyone can view the read-only Price list.'),('2  Create a CV','Open Career documents, choose a template, add details and optionally a photo. Create the draft, edit it, then save a PDF or a project to continue later.'),('3  Merge PDFs','In the CV screen, add the draft to PDF merge, or open PDF tools and add existing PDFs. Arrange them and save the merged file.'),('4  Scan and extract text','Open Scan & images. On Windows, find and select a WIA scanner, scan each page and save a PDF. Alternatively use your scanner app. Preview selected images and extract English text with Tesseract OCR (direct download link below).'),('5  Print photos','Open A4 picture sheets, add pictures and choose a layout or custom dimensions. Save the PDF, then print from your PDF viewer at actual size.'),('6  Receipts and reports','Successfully saved customer exports automatically appear in Receipts and sales totals. Saving a receipt records manual lines too. PC time charges also land here as normal sales. Unsaved drafts and temporary files never count. Sales reports offer Today and This month. Payment and tax are not tracked.'),('7  Finish with a customer','Use Next customer to clear the current workspace, temporary merge files and recovery copies and lock staff. Saved files and originals stay on the computer.')]
         for title,description in sections:
             box=card(self.body);box.pack(fill='x',pady=(0,8));label(box,title,size=14,bold=True).pack(anchor='w',padx=18,pady=(14,4));label(box,description,size=12,color=MUTED,wraplength=740,justify='left').pack(anchor='w',padx=18,pady=(0,14))
         ocr_box=card(self.body);ocr_box.pack(fill='x',pady=(0,10))
@@ -1212,7 +1212,7 @@ class CafeDesk(ctk.CTk):
         info_col=ctk.CTkFrame(top,fg_color='transparent');info_col.pack(side='left')
         label(info_col,f'{self.business_name.get()}  •  Café Desk Document Studio',size=18,bold=True).pack(anchor='w')
         label(info_col,f'Version {APP_BUILD}  •  Local-first desktop workspace',size=12,bold=True,color=LIME).pack(anchor='w',pady=(2,0))
-        label(hero,'Café Desk helps copy shops, print shops, typing centres and internet-café document desks handle everyday paperwork locally on one workspace: PDF merge/split/extract, WIA scanning, English OCR, A4 picture sheets, 13-template CVs & cover letters, 13-template business & invitation cards, printable & AcroForm-fillable forms, Bluetooth file shortcuts, price lists, and simple receipts. It is a document studio — it does not bill customers for PC time by the hour, lock or unlock client PCs, or manage prepaid/postpaid sessions.',size=12,color=MUTED,wraplength=760,justify='left').pack(anchor='w',padx=20,pady=(0,18))
+        label(hero,'Café Desk helps copy shops, print shops, typing centres and internet-café document desks handle everyday paperwork locally on one workspace: PDF merge/split/extract, WIA scanning, English OCR, A4 picture sheets, 13-template CVs & cover letters, 13-template business & invitation cards, printable & AcroForm-fillable forms, Bluetooth file shortcuts, price lists, simple receipts, and a PC time timer that charges hourly PC use as a normal sale. It is a document studio with simple usage metering — it does not lock or unlock client PCs or manage prepaid/postpaid accounts or vouchers.',size=12,color=MUTED,wraplength=760,justify='left').pack(anchor='w',padx=20,pady=(0,18))
 
         def open_link(url,desc):
             try:
@@ -1760,23 +1760,29 @@ class CafeDesk(ctk.CTk):
         for child in list(frame.winfo_children()): child.destroy()
         self._pc_render_active(frame)
 
+    def _pc_cur(self):
+        """Currency symbol for PC time amounts (fresh each render — settings are cheap to open)."""
+        try: return str(settings_store.load_settings().get('currency') or 'R')
+        except Exception: return 'R'
+
     def _pc_render_active(self,frame):
         rows=session_billing.active_view(self._pc_book)
         if not rows:
             label(frame,'No PCs are running. Start a session above when a customer sits down.',size=12,color=MUTED).pack(anchor='w',padx=20,pady=(4,16))
             return
+        cur=self._pc_cur()
         for row in rows:
             line=ctk.CTkFrame(frame,fg_color='#121A29',corner_radius=10,border_width=1,border_color=BORDER)
             line.pack(fill='x',padx=20,pady=(0,8))
             left=ctk.CTkFrame(line,fg_color='transparent'); left.pack(side='left',fill='x',expand=True,padx=14,pady=8)
             if row['expired']:
-                state='TIME UP — charge and end the session'
+                state=f"TIME UP — {cur}{row['amount_so_far']} so far • charge and end the session"
                 color=RED
             elif row['remaining_minutes'] is None:
-                state=f"Running open-ended • {row['amount_so_far']} so far"
+                state=f"Running open-ended • {cur}{row['amount_so_far']} so far"
                 color=LIME
             else:
-                state=f"{row['remaining_minutes']} min left • {row['amount_so_far']} so far"
+                state=f"{row['remaining_minutes']} min left • {cur}{row['amount_so_far']} so far"
                 color=LIME if row['remaining_minutes']>5 else RED
             title=f"{row['pc']}  •  started {row['started_at'][11:16]}"
             if row['note']: title+=f"  •  {row['note']}"
@@ -1865,10 +1871,11 @@ class CafeDesk(ctk.CTk):
         for child in list(body.winfo_children()): child.destroy()
         if not rows:
             self._pc_close_overlay(); return
+        cur=self._pc_cur()
         for row in rows:
             line=ctk.CTkFrame(body,fg_color='#121A29',corner_radius=10,border_width=1,border_color=RED)
             line.pack(fill='x',padx=18,pady=(0,8))
-            label(line,f"{row['pc']} — time expired • {row['amount_so_far']} so far",size=13,bold=True,color=RED).pack(anchor='w',padx=14,pady=(8,8))
+            label(line,f"{row['pc']} — time expired • {cur}{row['amount_so_far']} so far",size=13,bold=True,color=RED).pack(anchor='w',padx=14,pady=(8,8))
             button(line,'End & charge',lambda sid=row['id']:self._pc_end(sid),width=130).pack(anchor='w',padx=14,pady=(0,10))
 
     def _pc_show_expiry_overlay(self,rows):
@@ -1889,7 +1896,7 @@ class CafeDesk(ctk.CTk):
         pin_entry=entry(pin_row,'Staff PIN to dismiss',show='*'); pin_entry.pack(side='left',fill='x',expand=True,padx=(0,8))
         def dismiss():
             if not settings_store.pin_is_set():
-                messagebox.showinfo('Set a staff PIN first','Set a staff PIN in AI settings before dismissing the timer alert.',parent=self); return
+                messagebox.showinfo('Set a staff PIN first','No staff PIN is set yet. Create one from Business settings, Price settings or AI settings, then come back to dismiss this alert.',parent=self); return
             if settings_store.verify_pin(pin_entry.get().strip()):
                 try: local_crypto.note_unlocked(pin_entry.get().strip())
                 except Exception: pass
@@ -1946,9 +1953,15 @@ class CafeDesk(ctk.CTk):
             settled=session_billing.history(self._pc_book,limit=10)
             if not settled:
                 label(history_box,'No settled sessions yet. Ended sessions appear here with their sale reference.',size=12,color=MUTED).pack(anchor='w',padx=20,pady=(0,16))
+            cur=self._pc_cur()
             for s in settled:
                 ref=f" • sale {s['sale_id']}" if s.get('sale_id') else ''
-                label(history_box,f"{s['pc']} • {s.get('ended_at','')[5:16]} • {s.get('ended_reason','')}{ref}",size=12,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
+                when=str(s.get('ended_at',''))[5:16].replace('T',' ')
+                try:
+                    amount=' • '+cur+session_billing.compute_bill(s['started_at'],s['ended_at'],s['rate'],s['rounding'],s['grace_minutes'])['amount']
+                except Exception:
+                    amount=''
+                label(history_box,f"{s['pc']} • {when} • {s.get('ended_reason','')}{amount}{ref}",size=12,color=MUTED).pack(anchor='w',padx=20,pady=(0,4))
         cfg_box=card(self.body); cfg_box.pack(fill='x',pady=(0,12))
         label(cfg_box,'Billing settings',size=16,bold=True).pack(anchor='w',padx=20,pady=(18,5))
         enabled_var=ctk.BooleanVar(value=bool(cfg.get('enabled',True)))
