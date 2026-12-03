@@ -39,7 +39,7 @@ test('key row actions are icon buttons with an accessible name and tooltip', () 
 });
 
 test('every action used by the keys table has an icon', () => {
-  for (const name of ['copy', 'repair', 'whatsapp', 'pausePc', 'resumePc', 'trash', 'pauseKey', 'resumeKey']) {
+  for (const name of ['copy', 'repair', 'whatsapp', 'pausePc', 'resumePc', 'trash', 'pauseKey', 'resumeKey', 'addPc']) {
     assert.match(ctx.ACTION_ICONS[name], /^<svg viewBox="0 0 24 24"/, name);
   }
 });
@@ -51,6 +51,7 @@ test('keys table no longer renders text buttons for these actions', () => {
     assert.ok(!render.includes(label), label);
   }
   for (const [icon, data] of [['copy', 'copy'], ['repair', 'repair-signature'], ['whatsapp', 'wa'],
+                              ['addPc', 'add-pcs'],
                               ['pausePc', 'pause-machine'], ['resumePc', 'pause-machine'], ['trash', 'delete-machine'],
                               ['pauseKey', 'revoke'], ['resumeKey', 'revoke']]) {
     assert.match(render, new RegExp(`iconBtn\\("${icon}", "[^"]+", "[^"]+", \\{[^}]*"?${data}"?:`), icon);
@@ -64,7 +65,18 @@ test('tooltip is fixed-position (never clipped by scrolling tables) and installe
   assert.equal(html.match(/^installTooltips\(\);$/gm).length, 1);
   // Handlers use closest(), so clicks on the SVG inside a button still work.
   for (const sel of ['[data-copy]', '[data-repair-signature]', '[data-wa]', '[data-pause-machine]',
-                     '[data-delete-machine]', '[data-revoke]']) {
+                     '[data-delete-machine]', '[data-revoke]', '[data-add-pcs]']) {
     assert.ok(html.includes(`e.target.closest("${sel}")`), sel);
   }
+});
+
+test('Update — add PCs pre-fills the issue form and clears the machine list', () => {
+  assert.ok(html.includes('onclick="prepAddPcs()"'), 'header Update button');
+  assert.ok(html.includes('e.target.closest("[data-add-pcs]")'), 'row click handler');
+  const fn = block('function prepAddPcs', '/* ---------------- issue keys');
+  // Pre-fill from the clicked row's key, then empty the Machine ID box for new IDs.
+  assert.match(fn, /\$\("#genCustomer"\)\.value = key\.customer/);
+  assert.match(fn, /\$\("#genShopId"\)\.value = key\.shop_id/);
+  assert.match(fn, /\$\("#genMachines"\)\.value = ""/);
+  assert.match(fn, /toast\(/);
 });
