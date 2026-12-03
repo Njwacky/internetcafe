@@ -128,7 +128,14 @@ class SalesOutboxTests(unittest.TestCase):
                                                          'private-check', 'Shop', 'R', self.item, path=self.db)
         self.assertIsNotNone(error)
         target = next((self.db.parent / 'pending-sales').glob('*.json'))
-        raw = target.read_text()
+        # P0 audit fix #2: pending files are sealed whole at rest; the payload
+        # (after opening) must still carry only accounting metadata.
+        import local_crypto
+        blob = target.read_bytes()
+        self.assertNotIn(b'private-name', blob)
+        self.assertNotIn(b'private content', blob)
+        self.assertNotIn(str(out).encode(), blob)
+        raw = local_crypto.open_sealed_bytes(blob, base_dir=target.parent).decode('utf-8')
         self.assertNotIn('private-name', raw)
         self.assertNotIn('private content', raw)
         self.assertNotIn(str(out), raw)
@@ -248,6 +255,28 @@ class SalesOutboxTests(unittest.TestCase):
         self.db.rename(self.db.with_name('archived-broken.sqlite3'))
         self.assertEqual(sales_outbox.retry_pending(self.db)['recorded'], 1)
         self.assertEqual(self.records()[0]['created_at'], when)
+
+    def test_sealed_backup_report_opens_in_memory_and_leaves_no_plaintext(self):
+        # P0 #2 regression: reading a sealed backup must NOT leave a decrypted
+        # working copy on disk beside it (an earlier _materialise_vault temp was
+        # never cleaned up, which quietly defeated encryption at rest).
+        import local_crypto
+        self.submit()  # one recorded sale, then back it up sealed
+        config = self.db.parent
+        # Backups go OUTSIDE the internal folder (as staff do via the file dialog).
+        bak = self.root / 'backup-sales.sqlite3'
+        sales_store.backup_database(bak, path=self.db)
+        self.assertTrue(local_crypto.is_sealed(bak.read_bytes()))
+        before_config = {p.name for p in config.iterdir()}
+        before_root = {p.name for p in self.root.iterdir()}
+        rep = sales_store.report('2026-11-30', '2026-11-30', path=bak)
+        after_config = {p.name for p in config.iterdir()}
+        after_root = {p.name for p in self.root.iterdir()}
+        self.assertEqual(len(rep['rows']), 1)
+        # No new files anywhere — especially no decrypted working copy of the backup.
+        self.assertEqual(before_config, after_config)
+        self.assertEqual(before_root, after_root)
+        self.assertTrue(local_crypto.is_sealed(bak.read_bytes()))
 
 
 if __name__ == '__main__':

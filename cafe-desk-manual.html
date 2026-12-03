@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Café Desk v0.8.2 — Complete User Manual, Menu Guide &amp; Sales Handbook</title>
-  <meta name="description" content="Café Desk is a local-first document studio for copy shops, print shops, typing centres and internet-café document desks — CVs, PDF tools, scans, cards, forms, printing, receipts and sales reports. It is not a timed-access manager for hourly PC rental.">
+  <title>Café Desk v0.8.6 — Complete User Manual, Menu Guide &amp; Sales Handbook</title>
+  <meta name="description" content="Café Desk is a local-first document studio for copy shops, print shops, typing centres and internet-café document desks — CVs, PDF tools, scans, cards, forms, printing, receipts and sales reports. It includes a simple hourly PC-time timer, but it is not a full timed-access manager (no station locking or vouchers).">
   <style>
     :root {
       --bg: #0d121e;
@@ -735,7 +735,7 @@
         <div class="brand-badge">CD</div>
         <div>
           <div class="brand-title">Café Desk</div>
-          <div class="brand-sub">Manual &amp; Sales Guide • v0.8.2</div>
+          <div class="brand-sub">Manual &amp; Sales Guide • v0.8.6</div>
         </div>
       </div>
 
@@ -921,7 +921,7 @@ A4 Photo Sheet | 25.00</pre>
       <section class="section-block" id="part-4">
         <div class="section-header">
           <span class="part-tag">Part 4</span>
-          <h2>Complete Left Sidebar Menu — All 18 Screens Explained</h2>
+          <h2>Complete Left Sidebar Menu — All 19 Screens Explained</h2>
         </div>
         <p class="section-intro">
           Every button on the left navigation bar, in the exact top-to-bottom order shown inside Café Desk. Type below to filter tools quickly:
@@ -931,7 +931,7 @@ A4 Photo Sheet | 25.00</pre>
           <input type="search" id="menuSearch" class="search-input" placeholder="🔍 Search any menu item or feature (e.g. CV, Bluetooth, affidavit, crop, PIN, receipt)..." oninput="filterCards(this.value)">
         </div>
 
-        <div class="category-label">A. Daily Customer &amp; Document Tools (1 – 10)</div>
+        <div class="category-label">A. Daily Customer &amp; Document Tools (1 – 11)</div>
         <div class="menu-grid">
           <article class="menu-card">
             <div class="menu-card-head">
@@ -1075,29 +1075,46 @@ A4 Photo Sheet | 25.00</pre>
               <li>Pick services &amp; quantities (1–999) and click <strong>Save receipt PDF</strong> to print for the customer.</li>
               <li>Successful customer-file saves automatically add linked services to Receipts and Sales reports. Unsaved drafts, previews, cancelled/failed saves and temporary merge/recovery files never count.</li>
               <li>Saving a receipt records only new manual lines (staff PIN required); saved services are not counted twice. <strong>Record sale</strong> also records manual services without exporting a PDF.</li>
-              <li>In Price settings, configure <strong>Automatic receipt rates</strong>: one service price per completed save/job, not per inferred page. Unlinked tools ask staff to choose a rate before saving.</li>
+              <li>In Price settings, configure <strong>Automatic receipt rates</strong>: one service price per completed save/job, not per inferred page. Unlinked tools ask staff to choose a rate before every save — the choice applies to that save only and is not remembered; link a service here to skip the prompt.</li>
               <li>If a saved sale cannot reach the database, a local retry copy is kept when storage permits. Open <strong>Sales reports → Retry pending saved sales</strong> after fixing the storage problem. The queue survives restarting and clearing the customer. Totals may be incomplete until retry succeeds.</li>
               <li>Voided services are excluded from the current receipt amount as well as report totals. Back up the full local Café Desk folder if you need to include pending retry files; a database-only backup contains confirmed sales only.</li>
             </ul>
           </article>
         </div>
 
-        <div class="category-label">B. Staff-Only Management Screens (11 – 14 • Protected by 6–12 Digit PIN)</div>
+        <div class="category-label">B. Staff-Only Management Screens (12 – 16 • Protected by 6–12 Digit PIN)</div>
         <div class="menu-grid">
           <article class="menu-card">
             <div class="menu-card-head">
-              <div class="menu-title-wrap"><span class="menu-icon">▧</span><h3>12. Sales reports</h3></div>
+              <div class="menu-title-wrap"><span class="menu-icon">◔</span><h3>12. PC time</h3></div>
               <span class="badge badge-pin">Staff PIN</span>
             </div>
-            <p>Use <strong>Today</strong>, <strong>This month</strong>, or a custom date range to view recorded gross desk earnings grouped by currency. Voided entries are excluded.</p>
+            <p>Charge hourly PC use: start a timer when a customer sits down, watch the live countdown, and record the charge as a normal sale when time is up.</p>
             <ul>
-              <li>Filter by start &amp; end date, inspect itemized rows, <strong>Void mistaken entries</strong> with audit trail, <strong>Backup DB</strong>, <strong>Export CSV</strong> (formula-injection safe) for Excel, or save a Sale Record PDF.</li>
+              <li>Start a session with a PC name (or pick a desk from your saved <strong>Stations</strong> list), an optional note, and either minutes, a prepaid rand amount, or <strong>Open-ended</strong>. One running session per PC name.</li>
+              <li><strong>Stations &amp; main computer</strong> lists every desk. Desks ticked <strong>Owner — never timed</strong> never appear in the start list. Tick <strong>This is the owner's main computer</strong> only on the owner's own PC — timing is then off on that machine entirely (the start form is replaced by a notice).</li>
+              <li><strong>Running now</strong> shows the minutes left and the amount so far; <strong>+15 min</strong> extends a timed session, and <strong>End &amp; charge</strong> records the sale.</li>
+              <li>When time runs up, a full-screen alert appears and only the staff PIN can dismiss it (the window has no close button). You can end &amp; charge directly from the alert.</li>
+              <li>Charges go through the durable saved-sales retry queue, so the money is never lost even if the sales database is busy — the sale appears after the next successful retry.</li>
+              <li><strong>Billing settings</strong> set the rate per hour, rounding (minute / 15 minutes / hour), free grace minutes at the start, and an on/off switch. Timers keep running across app restarts, and closing Café Desk warns you while sessions are still open.</li>
+              <li>Settled sessions appear under <strong>Recently settled</strong> with their sale reference, and PC time charges show up in Sales reports like any other service.</li>
             </ul>
           </article>
 
           <article class="menu-card">
             <div class="menu-card-head">
-              <div class="menu-title-wrap"><span class="menu-icon">≡</span><h3>13. Price settings</h3></div>
+              <div class="menu-title-wrap"><span class="menu-icon">▧</span><h3>13. Sales reports</h3></div>
+              <span class="badge badge-pin">Staff PIN</span>
+            </div>
+            <p>Use <strong>Today</strong>, <strong>This month</strong>, or a custom date range to view recorded gross desk earnings grouped by currency. Voided entries are excluded.</p>
+            <ul>
+              <li>Filter by start &amp; end date, inspect itemized rows, <strong>Void mistaken entries</strong> with audit trail, <strong>Backup DB</strong> (saved encrypted — it reopens only on this computer), <strong>Export for transfer</strong> (a plain file to merge on another shop PC), <strong>Export CSV</strong> (formula-injection safe) for Excel, or save a Sale Record PDF.</li>
+            </ul>
+          </article>
+
+          <article class="menu-card">
+            <div class="menu-card-head">
+              <div class="menu-title-wrap"><span class="menu-icon">≡</span><h3>14. Price settings</h3></div>
               <span class="badge badge-pin">Staff PIN</span>
             </div>
             <p>Add, edit, or update your shop’s currency and service price list in seconds.</p>
@@ -1108,7 +1125,7 @@ A4 Photo Sheet | 25.00</pre>
 
           <article class="menu-card">
             <div class="menu-card-head">
-              <div class="menu-title-wrap"><span class="menu-icon">⚙</span><h3>14. Business settings</h3></div>
+              <div class="menu-title-wrap"><span class="menu-icon">⚙</span><h3>15. Business settings</h3></div>
               <span class="badge badge-pin">Staff PIN</span>
             </div>
             <p>Customize the app’s window title and sidebar header for each shop.</p>
@@ -1119,7 +1136,7 @@ A4 Photo Sheet | 25.00</pre>
 
           <article class="menu-card">
             <div class="menu-card-head">
-              <div class="menu-title-wrap"><span class="menu-icon">✦</span><h3>15. AI settings</h3></div>
+              <div class="menu-title-wrap"><span class="menu-icon">✦</span><h3>16. AI settings</h3></div>
               <span class="badge badge-pin">Staff PIN</span>
             </div>
             <p>Connect optional AI writing assistance for polishing customer CVs and cover letters.</p>
@@ -1130,11 +1147,11 @@ A4 Photo Sheet | 25.00</pre>
           </article>
         </div>
 
-        <div class="category-label">C. Bottom Sidebar — Projects, License &amp; Help (15 – 17)</div>
+        <div class="category-label">C. Bottom Sidebar — Projects, License &amp; Help (17 – 19)</div>
         <div class="menu-grid">
           <article class="menu-card">
             <div class="menu-card-head">
-              <div class="menu-title-wrap"><span class="menu-icon">▣</span><h3>16. Projects &amp; recovery</h3></div>
+              <div class="menu-title-wrap"><span class="menu-icon">▣</span><h3>17. Projects &amp; recovery</h3></div>
               <span class="badge badge-public">Public + Staff</span>
             </div>
             <p>Save editable <code>.cafeproject</code> bundles (including photos &amp; crops) to reopen later, or enable 60-second crash recovery.</p>
@@ -1142,7 +1159,7 @@ A4 Photo Sheet | 25.00</pre>
 
           <article class="menu-card">
             <div class="menu-card-head">
-              <div class="menu-title-wrap"><span class="menu-icon">ⓘ</span><h3>17. About &amp; contact</h3></div>
+              <div class="menu-title-wrap"><span class="menu-icon">ⓘ</span><h3>18. About &amp; contact</h3></div>
               <span class="badge badge-public">License Info</span>
             </div>
             <p>Displays <strong>1-Year Computer License status</strong>, expiry date, days remaining, this PC’s <strong>Machine ID</strong>, the <strong>🔑 Enter / Renew 1-Year Key</strong> button, and developer support links.</p>
@@ -1150,7 +1167,7 @@ A4 Photo Sheet | 25.00</pre>
 
           <article class="menu-card">
             <div class="menu-card-head">
-              <div class="menu-title-wrap"><span class="menu-icon">?</span><h3>18. Help &amp; privacy</h3></div>
+              <div class="menu-title-wrap"><span class="menu-icon">?</span><h3>19. Help &amp; privacy</h3></div>
               <span class="badge badge-public">Guide</span>
             </div>
             <p>7-step beginner walkthrough, direct <strong>Tesseract OCR</strong> installer link, USB portable mode status, local data folder paths, and staff customer-file deletion.</p>
@@ -1229,7 +1246,7 @@ A4 Photo Sheet | 25.00</pre>
         </div>
 
         <footer>
-          <span><strong>Café Desk Document Studio</strong> • Complete User &amp; Sales Manual (v0.8.2)</span>
+          <span><strong>Café Desk Document Studio</strong> • Complete User &amp; Sales Manual (v0.8.6)</span>
           <span>WhatsApp: <a href="https://wa.me/27722279505" target="_blank" rel="noopener noreferrer">072 227 9505</a> &nbsp;•&nbsp; Email: <a href="mailto:njwayelodlamini@gmail.com">njwayelodlamini@gmail.com</a></span>
         </footer>
       </section>

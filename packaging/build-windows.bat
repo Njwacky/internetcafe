@@ -43,6 +43,27 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem --- Code-signing notes (Authenticode) -------------------------------------
+rem Setup.exe is currently UNSIGNED, so Windows SmartScreen shows
+rem "Windows protected your PC" -> More info -> Run anyway on first run.
+rem This is expected; download.html publishes the SHA-256 of every build and
+rem the FAQ walks buyers through the SmartScreen prompt.
+rem
+rem If/when you buy a code-signing certificate (OV or EV), sign in this order:
+rem   1) Sign the app executable BEFORE packaging:
+rem        signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 ^
+rem          /a "dist\CafeDesk\CafeDesk.exe"
+rem   2) Point Inno Setup at the same signtool (Setup [Files] -> SignTool in
+rem          packaging\windows-installer.iss) so CafeDesk-Setup.exe is signed,
+rem      OR sign the finished installer:
+rem        signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 ^
+rem          /a "installer-output\CafeDesk-Setup.exe"
+rem   3) Always timestamp, otherwise the signature dies with the certificate.
+rem EV certificates clear SmartScreen immediately; OV certificates still show
+rem the prompt until Microsoft builds reputation. Either way, keep publishing
+rem the SHA-256 checksum next to the download.
+rem ---------------------------------------------------------------------------
+
 rem One source of truth for the customer-facing read-me, with the version stamped in.
 copy /y "packaging\HOW-TO-RUN-FROM-USB.txt" "dist\CafeDesk\HOW-TO-RUN-FROM-USB.txt" >nul
 if errorlevel 1 (echo Could not copy HOW-TO-RUN-FROM-USB.txt & exit /b 1)

@@ -1,7 +1,8 @@
-"""Windows-only CI check: the real DPAPI path of ai_key_store works end to end.
+"""Windows-only CI check: the real DPAPI paths of ai_key_store AND local_crypto work.
 
 Run by the Windows build job. Fails the build if saving/loading a key with genuine
-Windows data protection does not round-trip, or if a wrong PIN is accepted.
+Windows data protection does not round-trip, if a wrong PIN is accepted, or if the
+sealed-at-rest envelopes (settings/sales/recovery) cannot open on Windows.
 """
 import sys
 import tempfile
@@ -11,6 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 import ai_key_store as store  # noqa: E402
+import local_crypto  # noqa: E402
 
 
 def main() -> int:
@@ -42,6 +44,34 @@ def main() -> int:
             pass
         else:
             raise AssertionError("wrong PIN accepted")
+    # local_crypto must also round-trip on Windows: its DPAPI wrap protects
+    # settings.json (non-sensitive) and pre-unlock sensitive stores. A broken
+    # DATA_BLOB call here crashes or corrupts memory on the first seal.
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        payload = b"cafe-desk sealed store \x00\xff self-test"
+        for sensitive in (False, True):
+            sealed = local_crypto.seal_bytes(payload, base_dir=base, sensitive=sensitive)
+            assert local_crypto.is_sealed(sealed), "seal_bytes produced no envelope"
+            assert sealed != payload, "sealed file contains plaintext"
+            assert local_crypto.open_sealed_bytes(sealed, base_dir=base) == payload, (
+                f"local_crypto DPAPI/keyfile round trip failed (sensitive={sensitive})"
+            )
+        # PIN-mode seal (strong wrap) must round-trip too.
+        local_crypto.note_unlocked("48291573")
+        sealed = local_crypto.seal_bytes(payload, base_dir=base, sensitive=True)
+        assert b"cafe-desk sealed store" not in sealed
+        assert local_crypto.open_sealed_bytes(sealed, base_dir=base) == payload, (
+            "local_crypto PIN-wrapped round trip failed"
+        )
+        # Wrong base_dir (e.g. recovery files opened from a subfolder) must not
+        # mint a fresh keyfile: parent search has to find the real wrap key.
+        sub = base / "recovery"
+        sub.mkdir()
+        sealed = local_crypto.seal_bytes(payload, base_dir=base, sensitive=False)
+        assert local_crypto.open_sealed_bytes(sealed, base_dir=sub) == payload, (
+            "keyfile parent search failed"
+        )
     print("Windows DPAPI self-test passed.")
     return 0
 

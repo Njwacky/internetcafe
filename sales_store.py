@@ -1,6 +1,7 @@
 """Local sales records, independent of GUI. No payment processing or tax logic."""
-import csv,json,shutil,sqlite3,uuid
+import csv,json,os,shutil,sqlite3,tempfile,uuid
 import license_guard
+import local_crypto
 from contextlib import closing
 from datetime import date,datetime
 from decimal import Decimal,InvalidOperation
@@ -15,6 +16,106 @@ class SalesStoreError(ValueError):
 
 def db_path():
     return settings_store.settings_path().parent/'sales.sqlite3'
+
+
+def _vault_path(target):
+    return Path(target).with_name(Path(target).name+'.vault')
+
+
+def _open_sealed_file(source):
+    """Open a sealed file to plaintext bytes, searching both key locations.
+
+    Searches the file's own directory first, then the Café Desk data folder:
+    live vaults are sealed beside the database, while backups are sealed with
+    the wrap key in the data folder (see `backup_database`).
+    """
+    source=Path(source)
+    bases=[source.parent]
+    try:
+        data_dir=settings_store.settings_path().parent
+        if data_dir not in bases: bases.append(data_dir)
+    except Exception:
+        pass
+    blob=None; locked=None; foreign=None
+    for base in bases:
+        try:
+            blob=local_crypto.open_sealed_bytes(source.read_bytes(),base_dir=base)
+            break
+        except local_crypto.VaultLocked as exc:
+            locked=exc  # Another base may hold the keyfile; try it first.
+        except local_crypto.ForeignSealedError as exc:
+            foreign=exc
+        except local_crypto.SealedError as exc:
+            raise SalesStoreError('Sealed sales data could not be opened on this computer: '+str(exc)+' Restore a backup from Sales reports if one is available.') from exc
+    if blob is None:
+        if locked is not None:
+            raise SalesStoreError(str(locked)) from locked
+        raise SalesStoreError('Sealed sales data could not be opened on this computer: '+str(foreign)+' Restore a backup from Sales reports if one is available.') from foreign
+    return blob
+
+
+def _decrypt_to(source,target):
+    """Decrypt a sealed file to `target` (hardened). Returns the plaintext bytes."""
+    blob=_open_sealed_file(source)
+    fd,tmp=tempfile.mkstemp(prefix='.sales-',suffix='.sqlite3',dir=str(Path(target).parent))
+    try:
+        with os.fdopen(fd,'wb') as fh: fh.write(blob)
+        settings_store._harden(tmp)
+        os.replace(tmp,target)
+        settings_store._harden(target)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+    return blob
+
+
+def _materialise_vault(target):
+    """Open-time at-rest decryption (P0 audit fix #2). Returns `(path, mem_bytes)`.
+
+    Exactly one element of the result is set:
+    * Live database: `sales.sqlite3.vault` holds the seal; after a clean close the
+      plaintext `sales.sqlite3` is gone, so it is restored from the vault and its
+      path is returned (the working file is meant to persist while running).
+    * Sealed backup: the backup file itself is sealed (see `backup_database`).
+      Its plaintext is returned as bytes so `connect()` can open an IN-MEMORY
+      database — no plaintext copy of a backup is ever left on disk.
+    * Plain file: the path is returned unchanged (legacy plaintext).
+    """
+    target=Path(target)
+    vault=_vault_path(target)
+    if vault.is_file() and not target.exists():
+        _decrypt_to(vault,target)
+        return target,None
+    if target.is_file():
+        try:
+            with open(target,'rb') as fh:
+                head=fh.read(len(local_crypto.MAGIC))
+            if local_crypto.is_sealed(head):
+                return None,_open_sealed_file(target)
+        except OSError:
+            pass
+    return target,None
+
+
+def seal_database(path=None,remove_plaintext=False):
+    """Refresh the sealed at-rest copy of the sales database.
+
+    Called after every recorded sale/void/merge and at clean app close, where
+    `remove_plaintext=True` deletes the working file so only the sealed vault
+    remains while Café Desk is not running.
+    """
+    target=Path(path or db_path())
+    try:
+        if not target.is_file(): return False
+        blob=local_crypto.seal_bytes(target.read_bytes(),base_dir=target.parent,sensitive=True)
+        services._atomic_write(_vault_path(target),lambda tmp:Path(tmp).write_bytes(blob))
+        try: settings_store._harden(_vault_path(target))
+        except Exception: pass
+        if remove_plaintext:
+            try: target.unlink(missing_ok=True)
+            except OSError: pass
+        return True
+    except OSError:
+        return False
 
 
 def _quarantine_corrupt_db(target):
@@ -48,10 +149,16 @@ def _database_error(exc,target):
 
 def connect(path=None,timeout=10):
     target=Path(path or db_path()); target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    working,mem_bytes=_materialise_vault(target)  # Decrypt sealed vault/backup.
     try:
-        conn=sqlite3.connect(target,timeout=timeout)
-        try: settings_store._harden(target)
-        except Exception: pass
+        if mem_bytes is not None:
+            # Sealed backup: open in memory so no plaintext copy hits the disk.
+            conn=sqlite3.connect(':memory:',timeout=timeout)
+            conn.deserialize(mem_bytes)
+        else:
+            conn=sqlite3.connect(working,timeout=timeout)
+            try: settings_store._harden(working)
+            except Exception: pass
         conn.execute('PRAGMA foreign_keys=ON')
         conn.execute(f'PRAGMA busy_timeout={int(max(0,timeout)*1000)}')
         conn.execute('''CREATE TABLE IF NOT EXISTS sales (
@@ -120,6 +227,8 @@ def record_sale(sale_id,business,currency,items,created_at=None,path=None,statio
             raise _database_error(exc,path or db_path()) from exc
         except Exception:
             conn.rollback();raise
+    try: seal_database(path or db_path())  # Keep the sealed vault fresh after mutations.
+    except Exception: pass
     return True
 
 
@@ -150,17 +259,38 @@ def void_sale(sale_id,reason='Mistaken entry',voided_at=None,path=None):
             raise _database_error(exc,path or db_path()) from exc
         except Exception:
             conn.rollback();raise
+    try: seal_database(path or db_path())
+    except Exception: pass
     return True
 
 
-def backup_database(destination,path=None):
-    """Export a consistent SQLite snapshot backup to a staff-selected external file."""
+def export_database_unsealed(destination,path=None):
+    """Copy the sales database UNencrypted for moving it between shop PCs.
+
+    Staff-initiated only: the file carries customer names and service details,
+    so transfer it over a trusted channel and delete it after merging. Sealed
+    backups (`backup_database`) deliberately cannot be opened on another PC.
+    """
     src_path=Path(path or db_path())
     services._different([src_path],destination)
     def write(tmp):
         with closing(connect(src_path)) as src_conn, closing(sqlite3.connect(tmp)) as dst_conn:
             src_conn.backup(dst_conn)
     services._atomic_write(destination,write)
+
+
+def backup_database(destination,path=None):
+    """Export a consistent SQLite snapshot backup, sealed (encrypted at rest)."""
+    export_database_unsealed(destination,path=path)
+    # Sealed at rest (P0 audit fix #2): with the staff PIN unlocked the backup is
+    # PIN-wrapped only; before the first unlock it is machine-bound. The wrap key
+    # lives in the Café Desk data folder, NOT beside the backup file.
+    try:
+        base=settings_store.settings_path().parent
+        blob=local_crypto.seal_bytes(Path(destination).read_bytes(),base_dir=base,sensitive=True)
+        services._atomic_write(destination,lambda tmp:Path(tmp).write_bytes(blob))
+    except OSError:
+        pass
 
 
 def date_range(start,end):
@@ -293,10 +423,40 @@ def merge_from_file(source_file,path=None):
         if isinstance(raw,dict) and 'sales' not in raw:
             raise ValueError('Sales file has no sales array.')
         recs=raw['sales'] if isinstance(raw,dict) else raw
-        return merge_external_sales(recs,path=path)
-    # Otherwise treat as SQLite backup from another PC
-    other_records=export_sales_records(path=src)
-    return merge_external_sales(other_records,path=path)
+        return _seal_after_merge(lambda: merge_external_sales(recs,path=path),path)
+    working=src
+    tmp=None
+    try:
+        blob=src.read_bytes()
+    except OSError as exc:
+        raise ValueError(f'Could not read the selected sales file: {exc}') from exc
+    if local_crypto.is_sealed(blob):
+        # A sealed backup made on THIS computer; cross-PC backups are unreadable
+        # by design — use "Export for transfer (unencrypted)" on the other PC.
+        try:
+            plain=local_crypto.open_sealed_bytes(blob,base_dir=settings_store.settings_path().parent)
+        except local_crypto.VaultLocked as exc:
+            raise ValueError('This sales backup is locked with the staff PIN. Enter the staff PIN once (any staff action), then merge again.') from exc
+        except local_crypto.SealedError as exc:
+            raise ValueError('This sales backup was encrypted on another computer or Windows account and cannot be opened here. On that PC use Sales reports → Export for transfer (unencrypted), copy that file over, then merge.') from exc
+        fd,tmp=tempfile.mkstemp(prefix='.merge-',suffix='.sqlite3',dir=str(src.parent))
+        with os.fdopen(fd,'wb') as fh: fh.write(plain)
+        working=Path(tmp)
+    try:
+        # Otherwise treat as SQLite backup from another PC
+        other_records=export_sales_records(path=working)
+        return _seal_after_merge(lambda: merge_external_sales(other_records,path=path),path)
+    finally:
+        if tmp is not None:
+            try: os.unlink(tmp)
+            except OSError: pass
+
+
+def _seal_after_merge(fn,path):
+    result=fn()
+    try: seal_database(path or db_path())
+    except Exception: pass
+    return result
 
 
 def sync_identity(path=None):

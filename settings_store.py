@@ -2,6 +2,7 @@
 import hashlib,hmac,json,os,shutil,sys,tempfile,time
 from pathlib import Path
 from decimal import Decimal,InvalidOperation
+import local_crypto
 DEFAULT_NAME='Café Desk'; DEFAULT_ICON='office'; MAX_NAME=48
 PIN_MAX_ATTEMPTS=5; PIN_LOCKOUT_SECONDS=60
 ICONS={'office':'Office','document':'Document','printer':'Printer','scanner':'Scanner','briefcase':'Briefcase','globe':'Globe','star':'Star','diamond':'Diamond','store':'Shop','leaf':'Leaf','custom':'Custom logo'}
@@ -31,8 +32,9 @@ def restore_backup_settings(path=None):
     _quarantine_corrupt_settings(target)
     fd,tmp=tempfile.mkstemp(prefix='.settings-restore-',suffix='.json',dir=target.parent)
     try:
-        with os.fdopen(fd,'w',encoding='utf-8') as f:
-            json.dump(data,f,ensure_ascii=False,indent=2)
+        payload=local_crypto.seal_bytes(json.dumps(data,ensure_ascii=False,indent=2).encode('utf-8'),base_dir=target.parent,sensitive=False)
+        with os.fdopen(fd,'wb') as f:
+            f.write(payload)
         try: os.chmod(tmp,0o600)
         except OSError: pass
         os.replace(tmp,target)
@@ -102,6 +104,37 @@ def _default_station():
         pass
     return 'Counter PC 1'
 
+def _clean_pc_stations(value):
+    """Validate the PC-time station list: unique names, owner flag per desk."""
+    if not isinstance(value,list): return []
+    out=[]; seen=set()
+    for item in value[:20]:
+        if not isinstance(item,dict): continue
+        name=' '.join(str(item.get('name') or '').split())[:24]
+        if not name or name.casefold() in seen: continue
+        seen.add(name.casefold())
+        out.append({'name':name,'owner':bool(item.get('owner'))})
+    return out
+
+def _clean_pc_billing(value):
+    """Validate the timed-billing (PC time) configuration block."""
+    base={'enabled':True,'rate_per_hour':'20.00','rounding':'minute','grace_minutes':5,
+          'stations':[],'owner_main_pc':False}
+    if not isinstance(value,dict): return base
+    rounding=str(value.get('rounding') or base['rounding'])
+    if rounding in ('minute','15min','hour'): base['rounding']=rounding
+    try:
+        rate=Decimal(str(value.get('rate_per_hour',base['rate_per_hour'])))
+        if not rate.is_finite() or rate<0 or rate>1000000 or rate.as_tuple().exponent<-2: raise ValueError()
+        base['rate_per_hour']=format(rate,'.2f')
+    except (InvalidOperation,ValueError): pass
+    try: base['grace_minutes']=max(0,min(59,int(value.get('grace_minutes',base['grace_minutes']))))
+    except (ValueError,TypeError): pass
+    base['enabled']=bool(value.get('enabled',base['enabled']))
+    base['stations']=_clean_pc_stations(value.get('stations',base['stations']))
+    base['owner_main_pc']=bool(value.get('owner_main_pc',base['owner_main_pc']))
+    return base
+
 def _default_dict():
     import cloud_sync
     return {
@@ -122,14 +155,33 @@ def _default_dict():
         # explicitly enables "Share anonymous usage statistics" and acknowledges the notice.
         'telemetry_enabled':False,
         'telemetry_consent_asked':False,
+        'pc_billing':_clean_pc_billing(None),
     }
 def _parse_settings_file(target):
     default=_default_dict()
     if not target.exists(): return default
     try:
-        raw=target.read_text(encoding='utf-8')
+        blob=target.read_bytes()
+    except OSError as exc:
+        _quarantine_corrupt_settings(target)
+        raise CorruptedSettingsError('Settings file could not be read. Staff access is locked until an administrator restores settings.json.bak or removes the damaged file.') from exc
+    if local_crypto.is_sealed(blob):
+        # Encrypted at rest (P0 audit fix #2). Fail closed when the seal cannot be
+        # opened here (file moved to another PC/user without the PIN or key file).
+        try:
+            raw=local_crypto.open_sealed_bytes(blob,base_dir=target.parent).decode('utf-8')
+        except local_crypto.SealedError as exc:
+            _quarantine_corrupt_settings(target)
+            raise CorruptedSettingsError(f'Sealed settings could not be opened on this computer ({exc}). Restore settings.json.bak or remove the damaged file.') from exc
+    else:
+        try:
+            raw=blob.decode('utf-8')  # Legacy plaintext settings: still loadable, resealed on next write.
+        except UnicodeDecodeError as exc:
+            _quarantine_corrupt_settings(target)
+            raise CorruptedSettingsError('Settings file is damaged or unreadable. Staff access is locked until an administrator restores settings.json.bak or removes the damaged file.') from exc
+    try:
         obj=json.loads(raw)
-    except (OSError,ValueError,TypeError) as exc:
+    except (ValueError,TypeError) as exc:
         _quarantine_corrupt_settings(target)
         raise CorruptedSettingsError('Settings file is damaged or unreadable. Staff access is locked until an administrator restores settings.json.bak or removes the damaged file.') from exc
     if not isinstance(obj,dict):
@@ -157,7 +209,7 @@ def _parse_settings_file(target):
             'pin_salt','pin_hash','currency','prices','failed_attempts','lockout_until_epoch',
             'station_name','shop_id','city_label','lan_sync_folder','supabase_url','supabase_anon_key',
             'telemetry_enabled','telemetry_consent_asked','receipt_service_links',
-            'print_price_links','print_prefs',
+            'print_price_links','print_prefs','pc_billing',
         )
     })
     default.update(business_name=name,business_icon=icon if icon in ICONS else DEFAULT_ICON)
@@ -172,6 +224,7 @@ def _parse_settings_file(target):
     default['telemetry_consent_asked']=bool(default.get('telemetry_consent_asked'))
     default['print_price_links']=_clean_print_links(default.get('print_price_links'))
     default['print_prefs']=_clean_print_prefs(default.get('print_prefs'))
+    default['pc_billing']=_clean_pc_billing(default.get('pc_billing'))
     return default
 def load_settings(path=None,strict=False):
     target=Path(path or settings_path())
@@ -205,9 +258,11 @@ def _harden(path):
 def _write(data,path=None):
     target=Path(path or settings_path()); target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     backup=target.with_name(target.name+'.bak')
+    # Encrypted at rest (P0 audit fix #2): settings.json is sealed before it is written.
+    payload=local_crypto.seal_bytes(json.dumps(data,ensure_ascii=False,indent=2).encode('utf-8'),base_dir=target.parent,sensitive=False)
     fd,tmp=tempfile.mkstemp(prefix='.settings-',suffix='.json',dir=target.parent)
     try:
-        with os.fdopen(fd,'w',encoding='utf-8') as f: json.dump(data,f,ensure_ascii=False,indent=2)
+        with os.fdopen(fd,'wb') as f: f.write(payload)
         _harden(tmp)
         os.replace(tmp,target)
         _harden(target)
@@ -309,6 +364,40 @@ def save_prices(currency,text,path=None):
     currency=currency.strip()
     if not currency or len(currency)>8 or any(c in currency for c in '\n\r|'): raise ValueError('Enter a currency symbol or code, up to 8 characters.')
     prices=parse_price_list(text); data=load_settings(path,strict=True); data.update(currency=currency,prices=prices); _write(data,path); return prices
+
+def save_pc_billing(enabled,rate_per_hour,rounding='minute',grace_minutes=5,path=None):
+    """Persist the timed-access billing configuration used by the PC time screen."""
+    data=load_settings(path,strict=True)
+    old=data.get('pc_billing') if isinstance(data.get('pc_billing'),dict) else {}
+    data['pc_billing']=_clean_pc_billing({
+        **old,
+        'enabled':bool(enabled),
+        'rate_per_hour':rate_per_hour,
+        'rounding':rounding,
+        'grace_minutes':grace_minutes,
+    })
+    _write(data,path)
+    return data['pc_billing']
+
+def save_pc_stations(stations,owner_main_pc,path=None):
+    """Persist the PC-time station list and the owner's-main-PC flag."""
+    data=load_settings(path,strict=True)
+    old=data.get('pc_billing') if isinstance(data.get('pc_billing'),dict) else {}
+    data['pc_billing']=_clean_pc_billing({**old,'stations':stations,'owner_main_pc':owner_main_pc})
+    _write(data,path)
+    return data['pc_billing']
+
+def ensure_sealed(path=None):
+    """Seal a legacy plaintext settings.json on first run of an encrypting build."""
+    target=Path(path or settings_path())
+    try:
+        if target.exists() and not local_crypto.is_sealed(target.read_bytes()):
+            data=load_settings(path,strict=True)
+            _write(data,path)
+            return True
+    except (OSError,ValueError):
+        pass  # Fail closed elsewhere: unreadable settings must never be replaced.
+    return False
 
 def save_multi_pc_settings(station_name,shop_id='',lan_sync_folder='',supabase_url='',supabase_anon_key='',city_label='',path=None):
     """Save Multi-PC station name, Shop ID, city/area label, optional LAN sync folder, and public Supabase URL + anon key."""
