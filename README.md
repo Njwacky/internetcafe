@@ -263,6 +263,8 @@ No payment method, payment status, tax, refunds or automatic transaction editing
 - **Billing settings** control the rate per hour, rounding (minute / 15 minutes / hour), a free grace period at the start of each session, and an on/off switch. Turning it off prevents new timers; already-running sessions stay visible so they can still be ended and charged.
 - Settled sessions appear under **Recently settled** with their sale reference. Timers are stored in a local encrypted file, keep running across app restarts, and closing Café Desk warns you if sessions are still open.
 
+**Stations & main computer:** list every desk once (PC time → *Stations & main computer*). Owner-flagged stations never appear in the start list and cannot be timed from any screen. Tick **This is the owner's main computer** only on the machine that runs all day — on that PC the start form is replaced with a notice and no timers can start (running sessions, if any, stay visible so they can still be ended and charged). With stations saved, the start form becomes a dropdown of timed desks; with no stations saved it stays free-text as before.
+
 PC time charges flow into the same Sales reports and receipts as other sales. It is usage metering only: Café Desk never locks, unlocks or controls the customer's PC.
 
 ## Price list for staff and customers

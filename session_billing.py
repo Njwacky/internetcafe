@@ -42,7 +42,8 @@ class BillingError(ValueError):
 
 def default_config() -> dict:
     return {'enabled': True, 'rate_per_hour': DEFAULT_RATE,
-            'rounding': 'minute', 'grace_minutes': 5}
+            'rounding': 'minute', 'grace_minutes': 5,
+            'stations': [], 'owner_main_pc': False}
 
 
 def billing_config() -> dict:
@@ -55,6 +56,35 @@ def billing_config() -> dict:
     if isinstance(cfg, dict):
         merged.update({k: v for k, v in cfg.items() if k in merged})
     return merged
+
+
+def startable_stations(cfg: dict = None) -> list:
+    """Station names staff may start timers on — owner PCs are never timed."""
+    cfg = billing_config() if cfg is None else cfg
+    return [str(s.get('name') or '').strip()
+            for s in (cfg.get('stations') or [])
+            if isinstance(s, dict) and str(s.get('name') or '').strip()
+            and not s.get('owner')]
+
+
+def guard_station(pc_name, cfg: dict = None) -> None:
+    """Raise BillingError when timing is not allowed for this machine/station.
+
+    - The owner's main computer never times (owner_main_pc).
+    - When a station list exists, only listed non-owner stations may start —
+      owner-flagged and unlisted names are refused. With no station list the
+    name is free text (backwards compatible), but it must not be empty.
+    """
+    cfg = billing_config() if cfg is None else cfg
+    if cfg.get('owner_main_pc'):
+        raise BillingError('This computer is the owner’s main PC — timing is off here.')
+    name = str(pc_name or '').strip()
+    stations = cfg.get('stations') or []
+    if stations:
+        if name not in startable_stations(cfg):
+            raise BillingError('Pick a station from the list — owner PCs are never timed.')
+    elif not name:
+        raise BillingError('Enter a PC name or number (e.g. PC 1).')
 
 
 def minutes_from_prepaid(amount_text: str, rate_text: str) -> int:

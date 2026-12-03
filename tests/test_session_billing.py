@@ -267,6 +267,53 @@ class SealedBookTests(unittest.TestCase):
         self.assertEqual(cfg['rounding'], '15min')
         self.assertEqual(cfg['grace_minutes'], 9)
 
+    def test_default_config_includes_stations_and_main_flag(self):
+        cfg = session_billing.default_config()
+        self.assertEqual(cfg['stations'], [])
+        self.assertFalse(cfg['owner_main_pc'])
+
+    def test_startable_stations_skips_owner_pc(self):
+        cfg = {'stations': [{'name': 'Desk 1', 'owner': False},
+                            {'name': 'Owner PC', 'owner': True},
+                            {'name': '   ', 'owner': False}]}
+        self.assertEqual(session_billing.startable_stations(cfg), ['Desk 1'])
+
+    def test_guard_blocks_owner_main_computer(self):
+        with self.assertRaises(session_billing.BillingError):
+            session_billing.guard_station('Desk 1', {'owner_main_pc': True, 'stations': []})
+
+    def test_guard_requires_listed_station_when_stations_exist(self):
+        cfg = {'owner_main_pc': False,
+               'stations': [{'name': 'Desk 1', 'owner': False},
+                            {'name': 'Owner PC', 'owner': True}]}
+        session_billing.guard_station('Desk 1', cfg)           # listed + timed: allowed
+        with self.assertRaises(session_billing.BillingError):
+            session_billing.guard_station('Owner PC', cfg)     # owner flagged: refused
+        with self.assertRaises(session_billing.BillingError):
+            session_billing.guard_station('Typo Desk', cfg)    # not in the list: refused
+
+    def test_guard_allows_free_text_when_no_stations_configured(self):
+        session_billing.guard_station('PC 9', {'owner_main_pc': False, 'stations': []})
+        with self.assertRaises(session_billing.BillingError):
+            session_billing.guard_station('   ', {'owner_main_pc': False, 'stations': []})
+
+    def test_save_pc_stations_then_billing_preserves_both(self):
+        settings_store.save_pc_stations([{'name': 'Desk 1', 'owner': False},
+                                         {'name': 'Owner PC', 'owner': True}], True)
+        # Editing billing fields must not wipe the station list or main flag.
+        settings_store.save_pc_billing(True, '25.00', 'hour', '3')
+        cfg = session_billing.billing_config()
+        self.assertTrue(cfg['owner_main_pc'])
+        self.assertEqual(cfg['stations'], [{'name': 'Desk 1', 'owner': False},
+                                           {'name': 'Owner PC', 'owner': True}])
+        self.assertEqual(cfg['rate_per_hour'], '25.00')
+        # Saving stations must not wipe billing fields.
+        settings_store.save_pc_stations([{'name': 'Desk 2', 'owner': False}], False)
+        cfg = session_billing.billing_config()
+        self.assertFalse(cfg['owner_main_pc'])
+        self.assertEqual(cfg['stations'], [{'name': 'Desk 2', 'owner': False}])
+        self.assertEqual(cfg['rate_per_hour'], '25.00')
+
 
 if __name__ == '__main__':
     unittest.main()

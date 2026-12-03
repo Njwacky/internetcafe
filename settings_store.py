@@ -104,9 +104,22 @@ def _default_station():
         pass
     return 'Counter PC 1'
 
+def _clean_pc_stations(value):
+    """Validate the PC-time station list: unique names, owner flag per desk."""
+    if not isinstance(value,list): return []
+    out=[]; seen=set()
+    for item in value[:20]:
+        if not isinstance(item,dict): continue
+        name=' '.join(str(item.get('name') or '').split())[:24]
+        if not name or name.casefold() in seen: continue
+        seen.add(name.casefold())
+        out.append({'name':name,'owner':bool(item.get('owner'))})
+    return out
+
 def _clean_pc_billing(value):
     """Validate the timed-billing (PC time) configuration block."""
-    base={'enabled':True,'rate_per_hour':'20.00','rounding':'minute','grace_minutes':5}
+    base={'enabled':True,'rate_per_hour':'20.00','rounding':'minute','grace_minutes':5,
+          'stations':[],'owner_main_pc':False}
     if not isinstance(value,dict): return base
     rounding=str(value.get('rounding') or base['rounding'])
     if rounding in ('minute','15min','hour'): base['rounding']=rounding
@@ -118,6 +131,8 @@ def _clean_pc_billing(value):
     try: base['grace_minutes']=max(0,min(59,int(value.get('grace_minutes',base['grace_minutes']))))
     except (ValueError,TypeError): pass
     base['enabled']=bool(value.get('enabled',base['enabled']))
+    base['stations']=_clean_pc_stations(value.get('stations',base['stations']))
+    base['owner_main_pc']=bool(value.get('owner_main_pc',base['owner_main_pc']))
     return base
 
 def _default_dict():
@@ -347,12 +362,22 @@ def save_prices(currency,text,path=None):
 def save_pc_billing(enabled,rate_per_hour,rounding='minute',grace_minutes=5,path=None):
     """Persist the timed-access billing configuration used by the PC time screen."""
     data=load_settings(path,strict=True)
+    old=data.get('pc_billing') if isinstance(data.get('pc_billing'),dict) else {}
     data['pc_billing']=_clean_pc_billing({
+        **old,
         'enabled':bool(enabled),
         'rate_per_hour':rate_per_hour,
         'rounding':rounding,
         'grace_minutes':grace_minutes,
     })
+    _write(data,path)
+    return data['pc_billing']
+
+def save_pc_stations(stations,owner_main_pc,path=None):
+    """Persist the PC-time station list and the owner's-main-PC flag."""
+    data=load_settings(path,strict=True)
+    old=data.get('pc_billing') if isinstance(data.get('pc_billing'),dict) else {}
+    data['pc_billing']=_clean_pc_billing({**old,'stations':stations,'owner_main_pc':owner_main_pc})
     _write(data,path)
     return data['pc_billing']
 
