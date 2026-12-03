@@ -145,7 +145,9 @@ class CafeDesk(ctk.CTk):
             log_exception('create_shell', exc); self._startup_error=f'The workspace shell could not be drawn: {exc}'
         try: self.title(self.business_name.get())
         except Exception: pass
-        self.update_clock(); self.after(100,self.poll_events); self.after(5000,self.check_idle); self.after(60000,self.recovery_tick); self.after(45000,self._telemetry_tick); self.after(12000,self.remote_entitlement_tick); self.after(1200,self._consume_startup_update_notice); self.after(3500,self.remote_update_tick)
+        # Stagger startup jobs instead of starting network, USB and update work in the
+        # first few seconds with the main window. This keeps the UI responsive sooner.
+        self.update_clock(); self.after(100,self.poll_events); self.after(5000,self.check_idle); self.after(60000,self.recovery_tick); self.after(45000,self._telemetry_tick); self.after(15000,self.remote_entitlement_tick); self.after(5000,self._consume_startup_update_notice); self.after(20000,self.remote_update_tick)
         try:
             self._telemetry_enabled=settings_store.telemetry_enabled()
             self._telemetry_consent_asked=bool(preferences.get('telemetry_consent_asked'))
@@ -160,9 +162,9 @@ class CafeDesk(ctk.CTk):
         if self._startup_error:
             try: self.status.set('Startup problem • '+self._startup_error+' • use the sidebar or Help & privacy')
             except Exception: pass
-        self.after(1800,self._notify_pending_sales)
+        self.after(2200,self._notify_pending_sales)
         self.print_station=None
-        self.after(900,self._start_print_station)
+        self.after(3000,self._start_print_station)
         if settings_corrupted:
             self.status.set('Settings file damaged • staff access locked fail-closed until restored')
         if not settings_corrupted and not self._startup_error:

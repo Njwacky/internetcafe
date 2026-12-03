@@ -192,7 +192,13 @@ def _harden(path):
             import subprocess
             user=os.environ.get('USERNAME','').strip()
             if user:
-                subprocess.run(['icacls',str(path),'/inheritance:r','/grant:r',f'{user}:F'],capture_output=True,timeout=10,check=False)
+                subprocess.run(
+                    ['icacls',str(path),'/inheritance:r','/grant:r',f'{user}:F'],
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),
+                )
         except (OSError,subprocess.SubprocessError):
             pass
 

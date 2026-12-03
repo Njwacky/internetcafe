@@ -37,6 +37,7 @@ def harden_file_permissions(path):
                 subprocess.run(
                     ['icacls', str(p), '/inheritance:r', '/grant:r', f'{user}:F'],
                     capture_output=True, timeout=10, check=False,
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                 )
         else:
             os.chmod(p, 0o600)
@@ -517,7 +518,14 @@ def run_ocr(source):
         with open_safe_image(source):
             pass
     try:
-        p=subprocess.run([str(executable),str(source),'stdout','-l','eng'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120,check=False)
+        p=subprocess.run(
+            [str(executable),str(source),'stdout','-l','eng'],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=120,
+            check=False,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
     except (OSError,subprocess.TimeoutExpired) as exc: raise ValueError('OCR could not run or timed out. Check that Tesseract is installed correctly.') from exc
     if p.returncode: raise ValueError('OCR failed. Check the image and your Tesseract English language installation.')
     return p.stdout.decode('utf-8',errors='replace').strip()

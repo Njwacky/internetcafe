@@ -460,6 +460,26 @@ class BluetoothShortcutTests(unittest.TestCase):
             with patch.object(bluetooth_access.sys,'platform','win32'),patch.dict(bluetooth_access.os.environ,{'SystemRoot':d},clear=True),patch.object(bluetooth_access.subprocess,'Popen') as run,patch.object(bluetooth_access.os,'startfile',create=True) as start:
                 bluetooth_access.open_transfer();run.assert_called_once_with([str(exe)],shell=False)
                 bluetooth_access.open_settings();start.assert_called_once_with('ms-settings:bluetooth')
+
+    def test_32_bit_windows_discovery_checks_sysnative_first(self):
+        import bluetooth_access
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            exe=Path(d)/'Sysnative'/'fsquirt.exe';exe.parent.mkdir();exe.touch()
+            env={'SystemRoot':d,'PROCESSOR_ARCHITEW6432':'AMD64'}
+            with patch.object(bluetooth_access.sys,'platform','win32'),patch.dict(bluetooth_access.os.environ,env,clear=True),patch.object(bluetooth_access.subprocess,'Popen') as run:
+                bluetooth_access.open_transfer()
+                run.assert_called_once_with([str(exe)],shell=False)
+
+    def test_transfer_wizard_launch_failure_is_clear(self):
+        import bluetooth_access
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            exe=Path(d)/'System32'/'fsquirt.exe';exe.parent.mkdir();exe.touch()
+            with patch.object(bluetooth_access.sys,'platform','win32'),patch.dict(bluetooth_access.os.environ,{'SystemRoot':d},clear=True),patch.object(bluetooth_access.subprocess,'Popen',side_effect=OSError('blocked')):
+                with self.assertRaisesRegex(ValueError,'Could not open Windows Bluetooth File Transfer'):
+                    bluetooth_access.open_transfer()
+
     def test_non_windows_and_missing_wizard_fail_clearly(self):
         import bluetooth_access
         from unittest.mock import patch
