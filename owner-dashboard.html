@@ -779,9 +779,10 @@
           <div class="card-h">
             <div>
               <h3>All machines &amp; shops</h3>
-              <div class="sub">Search by shop, machine ID or license ID. Pause or resume every key on a PC, or manage one key at a time. A paused PC locks on its next online check-in.</div>
+              <div class="sub">Search by shop, machine ID or license ID. Pause or resume every key on a PC, or manage one key at a time. A paused PC locks on its next online check-in. Got new stations from a shop? Click ➕ Update — add PCs.</div>
             </div>
             <div class="actions">
+              <button class="btn btn-primary btn-sm" onclick="prepAddPcs()">➕ Update — add PCs</button>
               <button class="btn btn-ghost btn-sm" onclick="exportCsv()">⬇ Export CSV</button>
             </div>
           </div>
@@ -1122,6 +1123,7 @@ const ACTION_ICONS = {
   trash: ACTION_SVG('<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>'),
   pauseKey: ACTION_SVG('<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 6.8-6.8M15 8l2 2M18 5l2 2"/><path d="M17 15v6M21 15v6"/>'),
   resumeKey: ACTION_SVG('<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 6.8-6.8M15 8l2 2M18 5l2 2"/><path d="m16 15 5 3-5 3z"/>'),
+  addPc: ACTION_SVG('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M12 8.5v5M9.5 11h5"/>'),
 };
 // One accessible icon button. `label` is the spoken name and the tooltip; `data` = data-* attributes.
 function iconBtn(icon, label, variant, data) {
@@ -2244,6 +2246,7 @@ function renderKeysTable() {
           ${iconBtn("copy", "Copy key", "btn-ghost", { copy: k.token })}
           ${!k.revoked && d >= 0 ? iconBtn("repair", "Repair signature", "btn-ghost", { "repair-signature": k.license_id }) : ""}
           ${iconBtn("whatsapp", "Send key on WhatsApp", "btn-wa-ghost", { wa: k.machine_id, token: k.token, cust: k.customer || "", exp: String(k.expires_at || "").slice(0, 10) })}
+          ${iconBtn("addPc", "Update — add more PCs to this shop", "btn-ghost", { "add-pcs": k.machine_id })}
           <span class="icon-sep" aria-hidden="true"></span>
           ${(() => { const group = state.keys.filter(x => x.machine_id === k.machine_id); const paused = group.length > 0 && group.every(x => x.revoked);
             return paused
@@ -2539,6 +2542,13 @@ document.addEventListener("click", async (e) => {
     return;
   }
 
+  const addPcsBtn = e.target.closest("[data-add-pcs]");
+  if (addPcsBtn) {
+    const key = state.keys.find((k) => k.machine_id === addPcsBtn.dataset.addPcs);
+    prepAddPcs(key || null);
+    return;
+  }
+
   const approveBtn = e.target.closest("[data-approve]");
   if (approveBtn) {
     const req = state.reqs.find((r) => String(r.id) === approveBtn.dataset.approve);
@@ -2565,6 +2575,25 @@ document.addEventListener("click", async (e) => {
     }
   }
 });
+
+/* ---------------- update: add more PCs ---------------- */
+function prepAddPcs(key = null) {
+  switchView("keys");
+  if (key) {
+    $("#genCustomer").value = key.customer || "";
+    $("#genShopId").value = key.shop_id || "";
+    $("#genMode").value = key.key_type === "combo" ? "combo" : key.key_type === "addon" ? "addon" : "license";
+  }
+  $("#genMachines").value = "";
+  const box = $("#issuedResultBox");
+  if (box) box.classList.add("hidden");
+  const ta = $("#genMachines");
+  ta.focus();
+  try { ta.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+  toast(key
+    ? `Update for ${key.customer || "this shop"} — paste the new Machine IDs the owner sent (one per line), then Sign & activate.`
+    : "Paste the new Machine IDs (one per line), then Sign & activate.", "info");
+}
 
 /* ---------------- issue keys ---------------- */
 async function issueKeysNow(prefillReqId = null) {

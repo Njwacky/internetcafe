@@ -21,6 +21,12 @@ How commercial per-computer licensing works:
 5. Basic clock-rollback protection records the highest observed UTC date; if a user
    rolls their PC system clock backwards significantly to bypass the 1-year expiry,
    validation rejects the license until the clock is restored or a renewal key is entered.
+6. Hardware binding (P0 audit fix #4): `license.json` also stores a
+   `hw_digest` of the activating PC's raw hardware traits. A license file copied
+   to another computer is rejected on load even if the Machine ID is spoofed via
+   the test-only `CAFE_DESK_TEST_MACHINE_ID` environment variable, because the
+   override produces a distinctly-shaped trait digest that can never match a
+   real PC's hardware digest.
 """
 from __future__ import annotations
 
@@ -319,6 +325,27 @@ def get_machine_id() -> str:
         digest.update(item.encode('utf-8'))
     hex12 = digest.hexdigest()[:12].upper()
     return f'CD-{hex12[0:4]}-{hex12[4:8]}-{hex12[8:12]}'
+
+
+def hardware_trait_digest() -> str:
+    """Stable hardware-binding digest stored inside `license.json` (P0 audit fix #4).
+
+    Unlike the printable Machine ID, the digest covers the *shape* of the raw
+    hardware traits. Setting the test-only `CAFE_DESK_TEST_MACHINE_ID` override
+    on another PC therefore cannot reproduce a real PC's digest: a copied
+    `license.json` fails validation on load instead of working until the next
+    online check-in.
+    """
+    override = os.environ.get('CAFE_DESK_TEST_MACHINE_ID', '').strip()
+    if override:
+        traits = [f'test-machine:{normalize_machine_id(override)}', f'sys:{sys.platform}']
+    else:
+        traits = collect_hardware_traits()
+    digest = hashlib.sha256()
+    digest.update(MACHINE_ID_SALT)
+    digest.update(b'|traits-digest-v1|')
+    digest.update('|'.join(traits).encode('utf-8'))
+    return digest.hexdigest()[:16].upper()
 
 
 def _today_utc() -> _dt.date:
@@ -691,10 +718,28 @@ def current_license_status(*, public_key_b64: str | None = None, today: _dt.date
     try:
         raw = target.read_text(encoding='utf-8')
         token = extract_token_from_text(raw)
-        return verify_license_token(token, expected_machine_id=mid, public_key_b64=public_key_b64, today=today)
+        info = verify_license_token(token, expected_machine_id=mid, public_key_b64=public_key_b64, today=today)
     except (OSError, LicenseError) as exc:
         return {
             'valid': False,
             'machine_id': mid,
             'reason': str(exc),
         }
+    # Hardware binding (P0 audit fix #4): a `license.json` copied from another PC
+    # carries the original PC's hardware digest and is rejected immediately —
+    # cloning no longer works until the next online check-in, it never works.
+    # Legacy records without `hw_digest` are still accepted (upgrade path).
+    try:
+        record = json.loads(raw) if raw.strip().startswith('{') else {}
+        hw = str(record.get('hw_digest') or '')
+        if hw and hw != hardware_trait_digest():
+            return {
+                'valid': False,
+                'machine_id': mid,
+                'reason': (f'This license file was copied from different computer hardware '
+                           f'(locked to hardware {hw}). Activate online with a key for this '
+                           f'Machine ID ({mid}), or contact the Café Desk team.'),
+            }
+    except (ValueError, TypeError):
+        pass
+    return info

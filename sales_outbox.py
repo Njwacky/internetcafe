@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import tempfile
 
+import local_crypto
 import sales_store
 import settings_store
 
@@ -64,7 +65,21 @@ def _normalize(raw):
 def _read(target):
     if target.is_symlink() or target.stat().st_size > 512 * 1024:
         raise ValueError('Invalid pending sale file.')
-    event = _normalize(json.loads(target.read_text(encoding='utf-8')))
+    try:
+        blob = target.read_bytes()
+    except OSError as exc:
+        raise ValueError(f'Could not read pending sale file: {exc}') from exc
+    # Sealed at rest (P0 audit fix #2); legacy plaintext journals still load.
+    try:
+        plain = local_crypto.open_sealed_bytes(blob, base_dir=target.parent)
+    except local_crypto.VaultLocked as exc:
+        raise ValueError(str(exc)) from exc
+    except local_crypto.SealedError as exc:
+        raise ValueError(f'Pending sale file is damaged: {exc}') from exc
+    try:
+        event = _normalize(json.loads(plain.decode('utf-8')))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError(f'Pending sale file is damaged: {exc}') from exc
     if _target(event['sale_id']).name != target.name:
         raise ValueError('Pending sale reference does not match its retry file.')
     return event
@@ -80,8 +95,13 @@ def _remember(event, path=None):
         return old  # Preserve the actual save date/station on retries.
     fd, temp = tempfile.mkstemp(prefix='.pending-', dir=target.parent)
     try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            json.dump(event, stream, ensure_ascii=False, separators=(',', ':'))
+        # Sealed at rest (P0 audit fix #2): the retry journal carries customer
+        # names and service lines, so it is encrypted before touching the disk.
+        blob = local_crypto.seal_bytes(
+            json.dumps(event, ensure_ascii=False, separators=(',', ':')).encode('utf-8'),
+            base_dir=target.parent, sensitive=True)
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(blob)
             stream.flush()
             os.fsync(stream.fileno())
         settings_store._harden(temp)

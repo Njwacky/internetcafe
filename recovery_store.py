@@ -42,6 +42,7 @@ import threading
 import time
 from pathlib import Path
 
+import local_crypto
 import projects
 import services
 
@@ -225,7 +226,13 @@ class RecoveryStore:
     def save(self, generation, jobs):
         # Serialise everything in memory first; only the short publication step
         # needs the cross-process lock.
-        archives = [(kind, projects.project_bytes(kind, snapshot, allow_internal=True))
+        # Sealed at rest (P0 audit fix #2): recovery copies hold CVs, ID numbers
+        # and photos. With the staff PIN unlocked this wraps with the PIN only; a
+        # pre-unlock autosave falls back to machine-bound wraps and is re-sealed
+        # at the next PIN entry (local_crypto migration).
+        archives = [(kind, local_crypto.seal_bytes(
+                        projects.project_bytes(kind, snapshot, allow_internal=True),
+                        base_dir=self._state_dir, sensitive=True))
                     for kind, snapshot in jobs]
         with self._lock:
             with _FileLock(self._lockfile, timeout=self._lock_timeout):
