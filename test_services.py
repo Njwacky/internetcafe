@@ -1041,6 +1041,35 @@ class DiagnosticRemediationTests(unittest.TestCase):
                 self.assertFalse(st['valid'])
                 self.assertIn('copied from different computer hardware',st['reason'])
 
+    def test_scanned_page_reorder_moves_up_down_and_syncs_image_list(self):
+        # Scan pages can be rearranged (moved up/down) before saving the PDF; the
+        # same swap must be applied inside image_files (which shares the scan
+        # paths with the convert-to-PDF list) without touching imported images.
+        scans=['scan-a.bmp','scan-b.bmp','scan-c.bmp']
+        images=['import-1.png',*scans,'import-2.png']
+        # Move the second scan up -> becomes page 1; image list swaps the same two scans
+        self.assertEqual(services.reorder_scanned_pages(scans,images,1,-1),0)
+        self.assertEqual(scans,['scan-b.bmp','scan-a.bmp','scan-c.bmp'])
+        self.assertEqual(images,['import-1.png','scan-b.bmp','scan-a.bmp','scan-c.bmp','import-2.png'])
+        # Move the first page back down -> order restored
+        self.assertEqual(services.reorder_scanned_pages(scans,images,0,1),1)
+        self.assertEqual(scans,['scan-a.bmp','scan-b.bmp','scan-c.bmp'])
+        self.assertEqual(images,['import-1.png','scan-a.bmp','scan-b.bmp','scan-c.bmp','import-2.png'])
+        # Already at the top / bottom -> rejected as an edge move (UI treats it as a no-op)
+        with self.assertRaisesRegex(ValueError, 'top/bottom'):
+            services.reorder_scanned_pages(scans,images,0,-1)
+        with self.assertRaisesRegex(ValueError, 'top/bottom'):
+            services.reorder_scanned_pages(scans,images,2,1)
+        self.assertEqual(scans,['scan-a.bmp','scan-b.bmp','scan-c.bmp'])
+        self.assertEqual(images,['import-1.png','scan-a.bmp','scan-b.bmp','scan-c.bmp','import-2.png'])
+        # Bad selection is rejected
+        with self.assertRaises(IndexError):
+            services.reorder_scanned_pages(scans,images,5,1)
+        # image_files=None (list not tracked) still reorders scans
+        only=['x','y']
+        self.assertEqual(services.reorder_scanned_pages(only,None,0,1),1)
+        self.assertEqual(only,['y','x'])
+
     def test_ai_provider_autodetect_openrouter_and_openai(self):
         from unittest import mock
         # OpenRouter sk-or-v1-... key auto-detects openrouter.ai and prefixes bare gpt-4o-mini -> openai/gpt-4o-mini
