@@ -639,6 +639,10 @@ def sync_machine_entitlements_from_cloud(
                         'seat_max': check.get('seat_max'),
                         'seat_label': check.get('seat_label', ''),
                         'machine_id': check['machine_id'],
+                        # Hardware binding (P0 audit fix #4): persist the
+                        # raw-hardware digest so a copied license.json fails
+                        # validation on load.
+                        'hw_digest': license_guard.hardware_trait_digest(),
                         'issued_at': check['issued_at'],
                         'expires_at': check['expires_at'],
                         'license_id': check['license_id'],

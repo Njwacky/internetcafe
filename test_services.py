@@ -994,6 +994,53 @@ class DiagnosticRemediationTests(unittest.TestCase):
                 with self.assertRaises(license_guard.LicenseError):
                     license_guard._check_and_update_clock_guard(dt.date(2027,5,1))
 
+    def test_frozen_build_ignores_machine_id_override_and_persists_hw_digest(self):
+        # Security regression (audit finding: unguarded CAFE_DESK_TEST_MACHINE_ID in
+        # frozen builds + activation never persisting hw_digest):
+        # 1) frozen (packaged) builds must ignore CAFE_DESK_TEST_MACHINE_ID, with the
+        #    same sys.frozen guard as CAFE_DESK_PUBLIC_KEY;
+        # 2) activation must persist hw_digest so a copied license.json fails on load.
+        from unittest import mock
+        import sys as _sys
+        import json as _json
+        import datetime as dt, os
+        import license_guard, admin_keygen, cloud_sync
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p=Path(tmp)
+            priv_b64,pub_b64=admin_keygen.generate_owner_keypair(priv_path=tmp_p/'owner.private.key',pub_path=tmp_p/'owner.public.txt')
+            lic_dir=tmp_p/'lic'
+            issue_day=dt.date(2026,12,1)
+            spoof_mid='CD-1111-2222-3333'
+
+            # 1. Frozen build: override ignored -> Machine ID stays hardware-derived,
+            #    so a token signed for the spoofed Machine ID cannot activate.
+            real_mid=license_guard.get_machine_id()
+            env_spoof={'CAFE_DESK_PUBLIC_KEY':pub_b64,'CAFE_DESK_LICENSE_DIR':str(lic_dir),'CAFE_DESK_TEST_MACHINE_ID':spoof_mid}
+            with mock.patch.dict(os.environ,env_spoof,clear=False):
+                with mock.patch.object(_sys,'frozen',True,create=True):
+                    self.assertEqual(license_guard.get_machine_id(),real_mid)
+                    spoof_tok,_=admin_keygen.sign_license_token(spoof_mid,customer='Free Ride',days=30,issued_date=issue_day,private_key_b64=priv_b64)
+                    with self.assertRaises(license_guard.LicenseError):
+                        license_guard.activate_and_save_license(spoof_tok,today=issue_day)
+                    self.assertFalse((lic_dir/'license.json').is_file())
+
+            # 2. Development run (non-frozen): override still honored for tests, and
+            #    activation now persists hw_digest bound to this hardware.
+            dev_tok,_=admin_keygen.sign_license_token(spoof_mid,customer='Real PC',days=30,issued_date=issue_day,private_key_b64=priv_b64)
+            with mock.patch.dict(os.environ,env_spoof,clear=False):
+                info=license_guard.activate_and_save_license(dev_tok,today=issue_day)
+                self.assertTrue(info['valid'])
+                record=_json.loads((lic_dir/'license.json').read_text(encoding='utf-8'))
+                self.assertEqual(record['machine_id'],spoof_mid)  # override honored (dev only)
+                self.assertEqual(record['hw_digest'],license_guard.hardware_trait_digest())
+
+                # 3. Tampered hw_digest (simulates a file copied from another PC) -> rejected on load.
+                record['hw_digest']='0'*64
+                (lic_dir/'license.json').write_text(_json.dumps(record,indent=2),encoding='utf-8')
+                st=license_guard.current_license_status(public_key_b64=pub_b64,today=issue_day)
+                self.assertFalse(st['valid'])
+                self.assertIn('copied from different computer hardware',st['reason'])
+
     def test_ai_provider_autodetect_openrouter_and_openai(self):
         from unittest import mock
         # OpenRouter sk-or-v1-... key auto-detects openrouter.ai and prefixes bare gpt-4o-mini -> openai/gpt-4o-mini
@@ -1627,6 +1674,9 @@ class DiagnosticRemediationTests(unittest.TestCase):
                     self.assertEqual(len(sync_res['activated']),2)
                     self.assertTrue(license_guard.current_license_status(public_key_b64=pub_b64,today=today)['valid'])
                     self.assertTrue(license_guard.current_addon_status(license_guard.FEATURE_PDF_UNLOCK,public_key_b64=pub_b64,today=today)['valid'])
+                    # Online sync activation must also persist the hardware digest (P0 audit fix #4)
+                    synced_rec=json.loads((lic_dir/'license.json').read_text(encoding='utf-8'))
+                    self.assertEqual(synced_rec['hw_digest'],license_guard.hardware_trait_digest())
 
                 # Owner remotely revokes the add-on license_id -> next cloud sync removes it locally!
                 with mock.patch.object(cloud_sync,'_supabase_request',return_value={
