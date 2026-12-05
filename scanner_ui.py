@@ -55,12 +55,11 @@ def show_scanner(app,parent,card,label,button):
             if app.current=='Scan & images':review(path)
         app.job('Scanning one page… please wait',lambda:win32_scanner.scan_page(device,out),done)
     button(device_row,'Scan one page',scan,width=140,height=34).pack(side='left')
-    label(box,'One page per scan. Put the next page on the glass and scan again. Uses the scanner driver’s default settings; scanning may take a while.',size=11,color='#A2ACC5',wraplength=730,justify='left').pack(anchor='w',padx=20,pady=(0,8))
+    label(box,'One page per scan. Put the next page on the glass and scan again. Use ↑ / ↓ to put the pages in the right order before saving or printing. Uses the scanner driver’s default settings; scanning may take a while.',size=11,color='#A2ACC5',wraplength=730,justify='left').pack(anchor='w',padx=20,pady=(0,8))
     holder=ctk.CTkFrame(box,fg_color='transparent');holder.pack(fill='x',padx=20,pady=(0,10))
     left=ctk.CTkFrame(holder,fg_color='#121A29');left.pack(side='left',fill='both',expand=True,padx=(0,10))
-    label(left,'Scanned pages in this session',size=12,bold=True).pack(anchor='w',padx=10,pady=(8,4))
+    label(left,'Scanned pages in this session (select one, then ↑ / ↓ to rearrange)',size=12,bold=True).pack(anchor='w',padx=10,pady=(8,4))
     listing=tk.Listbox(left,height=5,bg='#121A29',fg='#F2F4FA',selectbackground='#405270',relief='flat',highlightthickness=0,exportselection=False);listing.pack(fill='x',padx=10,pady=(0,10))
-    for n,_ in enumerate(app.scanned_pages,1):listing.insert('end',f'Scanned page {n}')
     preview=ctk.CTkLabel(holder,text='Select a scanned page\nto preview it',width=180,height=220,fg_color='#273248',corner_radius=8,text_color='#A2ACC5');preview.pack(side='left')
     def show_page(event=None):
         sel=listing.curselection()
@@ -71,7 +70,13 @@ def show_scanner(app,parent,card,label,button):
             preview.configure(text='',image=photo);preview.image=photo
         except Exception:preview.configure(text='Preview unavailable',image=None);preview.image=None
     listing.bind('<<ListboxSelect>>',show_page)
-    if app.scanned_pages:listing.selection_set(len(app.scanned_pages)-1);show_page()
+    def refresh_listing(select=None):
+        listing.delete(0,'end')
+        for n,_ in enumerate(app.scanned_pages,1):listing.insert('end',f'Scanned page {n}')
+        if select is None and app.scanned_pages:select=len(app.scanned_pages)-1
+        if select is not None and 0<=select<len(app.scanned_pages):
+            listing.selection_clear(0,'end');listing.selection_set(select);listing.see(select);show_page()
+    refresh_listing()
     row=ctk.CTkFrame(box,fg_color='transparent');row.pack(fill='x',padx=20,pady=(0,8))
     def remove():
         if app.busy:return messagebox.showinfo('Please wait','Wait for the current task to finish.',parent=app)
@@ -81,6 +86,13 @@ def show_scanner(app,parent,card,label,button):
         try:Path(path).unlink(missing_ok=True)
         except OSError:messagebox.showwarning('Temporary file remains',f'The scan could not be removed from:\n{path}',parent=app)
         app.show('Scan & images')
+    def move_scan(delta):
+        if app.busy:return messagebox.showinfo('Please wait','Wait for the current task to finish.',parent=app)
+        sel=listing.curselection()
+        if not sel:return messagebox.showinfo('Select a scan','Select a scanned page to move, then use ↑ / ↓.',parent=app)
+        try:new_sel=services.reorder_scanned_pages(app.scanned_pages,app.image_files,sel[0],delta)
+        except (IndexError,ValueError):return
+        refresh_listing(new_sel)
     def save_pdf():
         if not app.scanned_pages:return messagebox.showinfo('No scans','Scan at least one page first.',parent=app)
         if app.busy:return messagebox.showinfo('Please wait','Wait for the current task to finish.',parent=app)
@@ -93,5 +105,6 @@ def show_scanner(app,parent,card,label,button):
         else:messagebox.showinfo('Select a scan','Select a scanned page to review.',parent=app)
     button(box,'Unlock more than 5 pages (one-time payment)',lambda:license_ui.open_addon_modal(app,feature=license_guard.FEATURE_SCAN_PAGES,feature_title='More scan pages',on_updated=lambda _:app.show('Scan & images')),secondary=True,width=270).pack(anchor='w',padx=20,pady=(0,8))
     button(row,'Review / edit scan',review_selected,secondary=True,width=155).pack(side='left',padx=(0,8))
-    button(row,'Save scans as PDF',save_pdf,width=185).pack(side='left',padx=(0,8));button(row,'Delete scan',remove,secondary=True,width=135).pack(side='left')
+    button(row,'Save scans as PDF',save_pdf,width=185).pack(side='left',padx=(0,8));button(row,'Delete scan',remove,secondary=True,width=135).pack(side='left',padx=(0,8))
+    button(row,'↑',lambda:move_scan(-1),ghost=True,width=38).pack(side='left',padx=(0,4));button(row,'↓',lambda:move_scan(1),ghost=True,width=38).pack(side='left')
     label(box,'Scans are temporary files on this computer until saved. Next customer or normal exit attempts to remove them; crashes may leave copies. Saved PDFs are not deleted.',size=11,color='#A2ACC5',wraplength=730,justify='left').pack(anchor='w',padx=20,pady=(0,16))

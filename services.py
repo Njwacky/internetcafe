@@ -284,6 +284,27 @@ def check_scan_page_limit(page_count):
             raise ValueError(f'Free scan and image PDFs are limited to {FREE_SCAN_PAGES} pages per job. Contact the team for a one-time paid unlock: WhatsApp {DEVELOPER_WHATSAPP_LOCAL} or email {DEVELOPER_EMAIL}.')
 
 
+def reorder_scanned_pages(scanned_pages,image_files,index,delta):
+    """Move a scanned page up or down in the session order (delta -1 = up, +1 = down).
+
+    Returns the page's new index so the UI can keep it selected. Every scanned page
+    is also appended to `image_files` (the convert-to-PDF list), so the same swap
+    is applied there to keep the scan order consistent across both lists while
+    leaving imported images untouched. Raises IndexError for an invalid selection
+    and ValueError when the page is already at the top/bottom edge.
+    """
+    if not 0<=index<len(scanned_pages):
+        raise IndexError('Select a scanned page to move.')
+    target=index+delta
+    if not 0<=target<len(scanned_pages):
+        raise ValueError('That page is already at the top/bottom of the list.')
+    a,b=scanned_pages[index],scanned_pages[target]
+    scanned_pages[index],scanned_pages[target]=b,a
+    if image_files is not None:
+        try:ia,ib=image_files.index(a),image_files.index(b)
+        except ValueError:pass
+        else:image_files[ia],image_files[ib]=b,a
+    return target
 def images_to_pdf(paths,destination):
     if not paths: raise ValueError('Add at least one image.')
     _different(paths,destination)
