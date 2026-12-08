@@ -10,7 +10,7 @@ dependencies = [
     "Pillow>=13.0.0,<14",
     "reportlab>=4,<6",
     "requests>=2.31,<3",
-    "cryptography>=44,<51",
+    "cryptography>=44,<52",
     "pypdfium2>=5.14,<6",
     "pywin32>=311; sys_platform == 'win32'",
 ]
