@@ -6,7 +6,7 @@ charset-normalizer==3.5.3
 cryptography==50.0.2
 customtkinter==6.0.0
 darkdetect==0.8.0
-idna==3.20
+idna==3.21
 packaging==26.4
 pillow==13.0.0
 pycparser==3.12
