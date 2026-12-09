@@ -36,7 +36,10 @@ function analyticsContext(state) {
   return run(['isoDay','daysAgoKey','daysLeft','money','currencyTotals','currencyTotalsHTML','buildAnalytics'], {state,TOOL_TO_GROUP:{},esc:escape});
 }
 function sale(currency = 'R', cents = 10000) {
-  const day = new Date().toISOString().slice(0, 10);
+  // Mirror isoDay() from owner-dashboard.html so created_at dates match todayKey
+  const d = new Date();
+  const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  const day = z.toISOString().slice(0, 10);
   return {shop_id:'SHOP',currency,total_cents:cents,created_at:day+'T10:00:00+00:00'};
 }
 

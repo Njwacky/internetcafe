@@ -91,7 +91,9 @@ test('sync_github_release refuses to sign when manifest, digest and notes disagr
 test('owner-admin Ed25519 release signature verifies identically in Python cloud_sync.verify_release_signature', async () => {
   const { importOwnerSigningKey, signReleaseSha256 } = loadEdgeHelpers();
 
-  const pyBin = fs.existsSync('.venv/bin/python') ? '.venv/bin/python' : 'python3';
+  const pyBin = fs.existsSync('.venv/bin/python') ? '.venv/bin/python'
+    : fs.existsSync('.venv/Scripts/python.exe') ? '.venv/Scripts/python.exe'
+    : 'python';
   const keyJson = execFileSync(
     pyBin,
     [

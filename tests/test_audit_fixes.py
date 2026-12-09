@@ -31,7 +31,7 @@ def sale(sid='sale', **changes):
 
 
 def desktop_methods(*names):
-    cls = next(n for n in ast.parse((ROOT / 'app.py').read_text()).body
+    cls = next(n for n in ast.parse((ROOT / 'app.py').read_text(encoding='utf-8')).body
                if isinstance(n, ast.ClassDef) and n.name == 'CafeDesk')
     ns = dict(threading=threading, uuid=uuid, messagebox=Mock(),
               tk=SimpleNamespace(TclError=type('TclError', (Exception,), {})))

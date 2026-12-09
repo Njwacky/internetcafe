@@ -184,7 +184,7 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("threading.Thread", src)
 
     def test_screen_dispatch_covers_all_18(self):
-        app_src = (REPO / "app.py").read_text(encoding="utf-8")
+        shell_src = (REPO / "ui_shell.py").read_text(encoding="utf-8")
         for name in (
             "Home",
             "Price list",
@@ -205,7 +205,13 @@ class WiringTests(unittest.TestCase):
             "About & contact",
             "Help & privacy",
         ):
-            self.assertIn(f"'{name}'", app_src)
+            self.assertIn(f"'{name}'", shell_src)
+
+    def test_cafe_desk_composes_the_shell_and_pc_time_mixins(self):
+        app_src = (REPO / "app.py").read_text(encoding="utf-8")
+        self.assertIn("from app_pctime import PCTimeMixin", app_src)
+        self.assertIn("from ui_shell import UIShellMixin", app_src)
+        self.assertIn("class CafeDesk(PCTimeMixin, UIShellMixin, ctk.CTk)", app_src)
 
 
 if __name__ == "__main__":

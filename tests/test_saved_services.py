@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 def desktop_method(name, namespace):
     """Execute the real controller method without importing unavailable Tk on CI."""
-    tree = ast.parse((REPO / 'app.py').read_text())
+    tree = ast.parse((REPO / 'app.py').read_text(encoding='utf-8'))
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CafeDesk')
     method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name)
     exec(compile(ast.Module(body=[method], type_ignores=[]), 'app.py', 'exec'), namespace)
