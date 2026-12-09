@@ -22,11 +22,12 @@ How commercial per-computer licensing works:
    rolls their PC system clock backwards significantly to bypass the 1-year expiry,
    validation rejects the license until the clock is restored or a renewal key is entered.
 6. Hardware binding (P0 audit fix #4): `license.json` also stores a
-   `hw_digest` of the activating PC's raw hardware traits. A license file copied
-   to another computer is rejected on load even if the Machine ID is spoofed via
-   the test-only `CAFE_DESK_TEST_MACHINE_ID` environment variable, because the
-   override produces a distinctly-shaped trait digest that can never match a
-   real PC's hardware digest.
+   `hw_digest` of the activating PC's raw hardware traits (persisted by every
+   activation path). A license file copied to another computer is rejected on
+   load even if the Machine ID is spoofed via the test-only
+   `CAFE_DESK_TEST_MACHINE_ID` environment variable — and in frozen
+   (packaged) builds that override is ignored entirely, with the same
+   `sys.frozen` guard as the `CAFE_DESK_PUBLIC_KEY` override.
 """
 from __future__ import annotations
 
@@ -315,9 +316,14 @@ def normalize_machine_id(raw_mid: str) -> str:
 
 def get_machine_id() -> str:
     """Return this computer's unique `CD-XXXX-XXXX-XXXX` Machine ID."""
-    override = os.environ.get('CAFE_DESK_TEST_MACHINE_ID', '').strip()
-    if override:
-        return normalize_machine_id(override)
+    if not getattr(sys, 'frozen', False):
+        # Test-only override: honored in development runs and ignored in frozen
+        # (packaged) builds — the same `sys.frozen` guard as
+        # `configured_public_key_b64()`. Without this guard a packaged build
+        # would trust an attacker-chosen Machine ID from the environment.
+        override = os.environ.get('CAFE_DESK_TEST_MACHINE_ID', '').strip()
+        if override:
+            return normalize_machine_id(override)
     digest = hashlib.sha256()
     digest.update(MACHINE_ID_SALT)
     for item in collect_hardware_traits():
@@ -335,8 +341,14 @@ def hardware_trait_digest() -> str:
     on another PC therefore cannot reproduce a real PC's digest: a copied
     `license.json` fails validation on load instead of working until the next
     online check-in.
+
+    Security: like `configured_public_key_b64()`, the override is honored ONLY
+    in development runs — frozen (packaged) builds ignore it, so the digest is
+    always computed from this PC's real hardware.
     """
-    override = os.environ.get('CAFE_DESK_TEST_MACHINE_ID', '').strip()
+    override = ''
+    if not getattr(sys, 'frozen', False):
+        override = os.environ.get('CAFE_DESK_TEST_MACHINE_ID', '').strip()
     if override:
         traits = [f'test-machine:{normalize_machine_id(override)}', f'sys:{sys.platform}']
     else:
@@ -695,6 +707,9 @@ def activate_and_save_license(raw_key_or_json: str, *, public_key_b64: str | Non
         'seat_max': info.get('seat_max'),
         'seat_label': info.get('seat_label', ''),
         'machine_id': info['machine_id'],
+        # Hardware binding (P0 audit fix #4): persist the raw-hardware digest so
+        # a license.json copied to another PC fails validation on load.
+        'hw_digest': hardware_trait_digest(),
         'issued_at': info['issued_at'],
         'expires_at': info['expires_at'],
         'license_id': info['license_id'],
