@@ -821,7 +821,7 @@ class DiagnosticRemediationTests(unittest.TestCase):
 
     def test_sidebar_nav_order_and_bluetooth_label_alignment(self):
         import ast
-        src=Path(__file__).resolve().parent.joinpath('app.py').read_text(encoding='utf-8')
+        src=Path(__file__).resolve().parent.joinpath('ui_shell.py').read_text(encoding='utf-8')
         tree=ast.parse(src)
         nav_items=None
         bt_text=None

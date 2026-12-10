@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import shutil
+import sys
 import tempfile
 import threading
 import unittest
@@ -100,6 +101,8 @@ class RecoveryBarrierTests(FileFixture):
         self.assertEqual(data['draft'], 'NEW CUSTOMER')
         self.assertFalse((store.directory / 'career.prev.cafeproject').exists())
 
+    @unittest.skipIf(sys.platform == 'win32',
+                     'fcntl.flock is POSIX-only; Windows uses msvcrt byte-range locks')
     def test_lock_fails_fast_on_a_filesystem_without_locking(self):
         # A filesystem that cannot enforce advisory locks (ENOLCK/EOPNOTSUPP/ENOSYS)
         # is a permanent condition: retrying for the full timeout hides it and stalls

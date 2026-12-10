@@ -301,7 +301,7 @@ class SavedServicesTests(unittest.TestCase):
     def test_no_customer_output_writes_accidentally_hooked_to_previews(self):
         for filename in ('app.py', 'cards_ui.py', 'forms_ui.py', 'scanner_ui.py',
                          'collage_ui.py', 'ocr_ui.py'):
-            tree = ast.parse((REPO / filename).read_text())
+            tree = ast.parse((REPO / filename).read_text(encoding='utf-8'))
             for call in ast.walk(tree):
                 if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute): continue
                 if call.func.attr != 'saved_job': continue
@@ -488,7 +488,7 @@ class SavedServicesTests(unittest.TestCase):
         self.assertEqual(self.total(), 1250)
 
     def test_report_shortcuts_execute_real_callbacks_at_month_boundaries(self):
-        tree = ast.parse((REPO / 'sales_ui.py').read_text())
+        tree = ast.parse((REPO / 'sales_ui.py').read_text(encoding='utf-8'))
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'show_reports')
         entries = []
         def report_entry(*args, **kwargs):
