@@ -6,6 +6,7 @@ import customtkinter as ctk
 from PIL import Image
 import cards_renderer
 import services
+from app_ui import clear_label_image
 
 
 def show_cards(app, parent, card, label, button, entry):
@@ -213,7 +214,7 @@ def show_cards(app, parent, card, label, button, entry):
             debounce_ref['img'] = ctk_im
             preview_lbl.configure(text='', image=ctk_im)
         except Exception as exc:
-            preview_lbl.configure(image=None, text=f'Preview error:\n{exc}')
+            clear_label_image(preview_lbl, f'Preview error:\n{exc}')
 
     def open_large_preview():
         if app.busy:
@@ -255,9 +256,12 @@ def show_cards(app, parent, card, label, button, entry):
         def switch_big(choice):
             use_single = choice == 'Single card'
             sz = (760, 520) if use_single else (540, 740)
-            im2 = services.render_card_preview(
-                kind, t_idx, fields, sheet_index=s_idx, photo_path=state['photo'], crop_marks=bool(marks_var.get()), single_card=use_single, max_size=sz
-            )
+            try:
+                im2 = services.render_card_preview(
+                    kind, t_idx, fields, sheet_index=s_idx, photo_path=state['photo'], crop_marks=bool(marks_var.get()), single_card=use_single, max_size=sz
+                )
+            except Exception as exc:
+                return messagebox.showerror('Preview unavailable', str(exc), parent=win)
             big_holder['img'] = ctk.CTkImage(light_image=im2, dark_image=im2, size=im2.size)
             img_lbl.configure(image=big_holder['img'])
 

@@ -5,6 +5,7 @@ import uuid
 import customtkinter as ctk
 import forms_renderer
 import services
+from app_ui import clear_label_image
 
 
 def show_forms(app, parent, card, label, button, entry):
@@ -155,7 +156,7 @@ def show_forms(app, parent, card, label, button, entry):
             preview_img_lbl.configure(image=preview_state['ctk_img'], text='')
             page_lbl.configure(text=f'Page {pnum} / {tot}')
         except Exception as exc:
-            preview_img_lbl.configure(image=None, text=str(exc))
+            clear_label_image(preview_img_lbl, str(exc))
 
     def schedule_preview(*_):
         if preview_state['after_id']:
@@ -174,8 +175,6 @@ def show_forms(app, parent, card, label, button, entry):
             top = ctk.CTkFrame(row, fg_color='transparent')
             top.pack(fill='x', padx=10, pady=(7, 4))
             badge = f"[{fitem['type']}]"
-            label(top, f"{idx + 1}. {fitem['label']}  {badge}", size=12, bold=True).pack(side='left')
-
             def move_field(i=idx, d=-1):
                 j = i + d
                 if 0 <= j < len(state['fields']):
@@ -191,9 +190,10 @@ def show_forms(app, parent, card, label, button, entry):
                 rebuild_fields_ui()
                 schedule_preview()
 
-            button(top, 'Delete', delete_field, secondary=True, width=32, height=26).pack(side='right', padx=(4, 0))
+            button(top, 'Delete', delete_field, secondary=True, width=64, height=26).pack(side='right', padx=(4, 0))
             button(top, '↓', lambda i=idx: move_field(i, 1), secondary=True, width=32, height=26).pack(side='right', padx=(4, 0))
             button(top, '↑', lambda i=idx: move_field(i, -1), secondary=True, width=32, height=26).pack(side='right')
+            label(top, f"{idx + 1}. {fitem['label']}  {badge}", size=12, bold=True, anchor='w', wraplength=320, justify='left').pack(side='left', fill='x', expand=True, padx=(0, 8))
 
             if fitem['type'] == 'checkbox':
                 cvar = ctk.BooleanVar(value=bool(fitem.get('checked', False)))
@@ -274,14 +274,18 @@ def show_forms(app, parent, card, label, button, entry):
         win = ctk.CTkToplevel(app)
         win.title(f"{spec['title']} — Large A4 Form Preview")
         win.configure(fg_color='#182030')
-        win.geometry('660x840')
+        h_win = min(760, max(580, win.winfo_screenheight() - 100))
+        win.geometry(f'660x{h_win}')
+        win.minsize(560, 560)
         win.transient(app)
         st = {'img': ctk.CTkImage(light_image=pil_im, dark_image=pil_im, size=pil_im.size)}
         sc = ctk.CTkScrollableFrame(win, fg_color='#141C2B', corner_radius=12)
         sc.pack(fill='both', expand=True, padx=18, pady=(16, 8))
         ctk.CTkLabel(sc, text='', image=st['img']).pack(pady=8)
         button(win, 'Close', win.destroy, secondary=True, width=100, height=32).pack(pady=(0, 14))
+        win.bind('<Escape>', lambda _e: win.destroy())
         win.grab_set()
+        win.focus_set()
 
     button(nav_row, '⛶ Enlarge', open_large_preview, secondary=True, width=96, height=30).pack(side='right')
 

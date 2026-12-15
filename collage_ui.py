@@ -65,7 +65,7 @@ class PictureSheet:
         self.canvas.bind('<Button-1>',self.down)
         self.canvas.bind('<B1-Motion>',self.drag)
         self.canvas.bind('<ButtonRelease-1>',lambda e:self.release())
-        self.drag_info=None;self.thumbs=[];self.image_cache={}
+        self.drag_info=None;self.thumbs=[];self.image_cache={};self.thumb_cache={};self._mtime_cache={}
 
         # Right inspector panel beside the A4 sheet (selected-photo actions vs export)
         right_col=ctk.CTkFrame(columns,fg_color='transparent')
@@ -261,7 +261,8 @@ class PictureSheet:
         else:
             self.selected_status.configure(text='Click any picture on the A4 sheet to edit it.')
         for widget,value in ((self.frame_width,('%.2f' % (item['w']*210)) if item else ''),(self.frame_height,('%.2f' % (item['h']*297)) if item else '')):
-            widget.delete(0,'end');widget.insert(0,value)
+            if not self.drag_info:
+                widget.delete(0,'end');widget.insert(0,value)
         hist_len=len(state.get('history') or [])
         if hasattr(self,'undo_btn') and self.undo_btn.winfo_exists():
             self.undo_btn.configure(text=f'↶ Undo ({hist_len})' if hist_len else '↶ Undo')
@@ -286,13 +287,23 @@ class PictureSheet:
             x=int(item['x']*self.w);y=int(item['y']*self.h);w=max(1,int(item['w']*self.w));h=max(1,int(item['h']*self.h))
             c.create_rectangle(x,y,x+w,y+h,fill='#f0f0f0',outline='#b1b1b1')
             try:
-                key=(item['path'],Path(item['path']).stat().st_mtime_ns,state['brightness'],state['gray'],item.get('rotation',0))
-                if key not in self.image_cache:
-                    image=collage.photo(item['path'],state['brightness']/100,state['gray'],item.get('rotation',0));image.thumbnail((1200,1200));self.image_cache[key]=image
-                    if len(self.image_cache)>32:self.image_cache.pop(next(iter(self.image_cache)))
-                image=collage.crop_image(self.image_cache[key],item.get('crop',[0,0,1,1]))
-                image=ImageOps.fit(image,(w,h),method=Image.Resampling.LANCZOS) if state['mode']=='Fill & crop' else ImageOps.contain(image,(w,h),method=Image.Resampling.LANCZOS)
-                thumb=ImageTk.PhotoImage(image);self.thumbs.append(thumb);c.create_image(x+w/2,y+h/2,image=thumb)
+                if not self.drag_info or item['path'] not in self._mtime_cache:
+                    self._mtime_cache[item['path']]=Path(item['path']).stat().st_mtime_ns
+                mtime=self._mtime_cache[item['path']]
+                key=(item['path'],mtime,state['brightness'],state['gray'],item.get('rotation',0))
+                crop_key=tuple(item.get('crop',[0,0,1,1]))
+                tkey=(key,crop_key,state['mode'],w,h)
+                thumb=self.thumb_cache.get(tkey)
+                if thumb is None:
+                    if key not in self.image_cache:
+                        image=collage.photo(item['path'],state['brightness']/100,state['gray'],item.get('rotation',0));image.thumbnail((1200,1200));self.image_cache[key]=image
+                        if len(self.image_cache)>32:self.image_cache.pop(next(iter(self.image_cache)))
+                    image=collage.crop_image(self.image_cache[key],crop_key)
+                    image=ImageOps.fit(image,(w,h),method=Image.Resampling.LANCZOS) if state['mode']=='Fill & crop' else ImageOps.contain(image,(w,h),method=Image.Resampling.LANCZOS)
+                    thumb=ImageTk.PhotoImage(image)
+                    self.thumb_cache[tkey]=thumb
+                    if len(self.thumb_cache)>64:self.thumb_cache.pop(next(iter(self.thumb_cache)))
+                self.thumbs.append(thumb);c.create_image(x+w/2,y+h/2,image=thumb)
             except Exception:c.create_text(x+w/2,y+h/2,text='Image unavailable',fill='#9a3333',width=w)
             if i==state['selected']:
                 c.create_rectangle(x,y,x+w,y+h,outline='#76b526',width=3)
@@ -341,7 +352,11 @@ class PictureSheet:
             item.update(x=l,y=t,w=r-l,h=b-t)
         else:item['x']=max(0,min(1-old['w'],old['x']+dx));item['y']=max(0,min(1-old['h'],old['y']+dy))
         self.draw()
-    def release(self):self.drag_info=None
+    def release(self):
+        was_dragging=bool(self.drag_info)
+        self.drag_info=None
+        if was_dragging:
+            self.update_selection_panel()
     def save(self):
         state=self.app.sheet
         if not state['items']:return messagebox.showinfo('Add pictures','Add pictures first.',parent=self.app)

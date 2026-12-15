@@ -309,8 +309,8 @@ class SavedServicesTests(unittest.TestCase):
                     description = call.args[0].value.lower()
                     for word in ('preview', 'recovery', 'adding', 'rendering', 'scanning one'):
                         self.assertNotIn(word, description)
-        self.assertIn("button(quick,'Today'", (REPO / 'sales_ui.py').read_text())
-        self.assertIn("button(quick,'This month'", (REPO / 'sales_ui.py').read_text())
+        self.assertIn("button(quick,'Today'", (REPO / 'sales_ui.py').read_text(encoding='utf-8'))
+        self.assertIn("button(quick,'This month'", (REPO / 'sales_ui.py').read_text(encoding='utf-8'))
 
     def test_pending_saved_sale_survives_customer_reset(self):
         with patch('sales_store.record_sale', side_effect=OSError('offline')):

@@ -10,6 +10,7 @@ import customtkinter as ctk
 from tkinter import messagebox
 
 from app_ui import label, button, entry, card, action_row, LIME, RED, MUTED, WHITE, BORDER
+from ctk_safety import safe_destroy
 import session_billing
 import settings_store
 import local_crypto
@@ -216,6 +217,9 @@ class PCTimeMixin:
         except Exception: self._log_exception('os_account_check')
 
     def pc_time_screen(self):
+        if getattr(self,'body',None) is not None and self.body.winfo_exists():
+            for child in list(self.body.winfo_children()):
+                safe_destroy(child)
         self.heading(self.body,'PC time','Charge hourly PC use. Start a timer when a customer sits down — Café Desk warns at expiry and records the charge as a sale.')
         cfg=session_billing.billing_config()
         if not cfg.get('enabled',True):

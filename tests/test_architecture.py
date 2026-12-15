@@ -197,6 +197,7 @@ class WiringTests(unittest.TestCase):
             "Cards & invitations",
             "Forms creator",
             "Receipts",
+            "PC time",
             "Sales reports",
             "Price settings",
             "Business settings",
@@ -212,6 +213,89 @@ class WiringTests(unittest.TestCase):
         self.assertIn("from app_pctime import PCTimeMixin", app_src)
         self.assertIn("from ui_shell import UIShellMixin", app_src)
         self.assertIn("class CafeDesk(PCTimeMixin, UIShellMixin, ctk.CTk)", app_src)
+
+
+class UIAuditRegressionTests(unittest.TestCase):
+    def test_clear_customer_clears_card_and_form_hooks_before_show(self):
+        import ast
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        src = (REPO / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "CafeDesk")
+        method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "clear_customer")
+        events_order = []
+        ns = dict(
+            messagebox=SimpleNamespace(askyesno=lambda *a, **k: True),
+            uuid=SimpleNamespace(uuid4=lambda: SimpleNamespace(hex="abc")),
+            tempfile=SimpleNamespace(TemporaryDirectory=lambda **k: Mock()),
+            cards_renderer=SimpleNamespace(
+                CARD_NAMES=["Classic"],
+                SHEET_OPTIONS={"Business card": [("10 per page", 10)]},
+                default_fields=lambda _k: {"name": ""},
+            ),
+            forms_renderer=SimpleNamespace(default_form_spec=lambda: {"title": "Form"}),
+        )
+        exec(compile(ast.Module(body=[method], type_ignores=[]), "app.py", "exec"), ns)
+
+        app = SimpleNamespace(
+            busy=False,
+            can_clear_receipt=lambda: True,
+            values={},
+            current="Cards & invitations",
+            career_entry_controls={},
+            long_fields={},
+            delete_recovery_copies=Mock(),
+            _set_key_memory=Mock(),
+            ai_generation=0,
+            staff_unlocked=True,
+            update_lock_button=Mock(),
+            ocr_editor=None,
+            print_station=None,
+            remove_session_files=Mock(),
+            doc_editor=None,
+            status=SimpleNamespace(set=Mock()),
+            _sync_cards_hook=lambda: events_order.append("sync_cards"),
+            _sync_forms_hook=lambda: events_order.append("sync_forms"),
+        )
+
+        def fake_show(name):
+            # ui_shell.show() invokes _sync_cards_hook / _sync_forms_hook if still set
+            if callable(app._sync_cards_hook):
+                app._sync_cards_hook()
+            if callable(app._sync_forms_hook):
+                app._sync_forms_hook()
+            events_order.append(("show", name))
+
+        app.show = fake_show
+        ns["clear_customer"](app)
+        self.assertIsNone(app._sync_cards_hook)
+        self.assertIsNone(app._sync_forms_hook)
+        self.assertEqual(events_order, [("show", "Home")])
+
+    def test_pc_time_screen_clears_previous_body_children(self):
+        src = (REPO / "app_pctime.py").read_text(encoding="utf-8")
+        self.assertIn("safe_destroy(child)", src)
+
+    def test_receipt_screen_destroys_row_widget_not_tuple(self):
+        src = (REPO / "app.py").read_text(encoding="utf-8")
+        self.assertIn("for lrow,_bill in line_widgets:", src)
+        self.assertIn("lrow.destroy()", src)
+
+    def test_clear_label_image_clears_inner_tk_label(self):
+        from unittest.mock import Mock
+        from app_ui import clear_label_image
+
+        lbl = Mock()
+        clear_label_image(lbl, "Empty")
+        lbl.configure.assert_called_once_with(image=None, text="Empty")
+        lbl._label.configure.assert_called_once_with(image="")
+
+    def test_license_ui_runs_cloud_calls_via_worker_pool(self):
+        src = (REPO / "license_ui.py").read_text(encoding="utf-8")
+        self.assertIn("WorkerPool", src)
+        self.assertIn("_run_ui_async", src)
 
 
 if __name__ == "__main__":

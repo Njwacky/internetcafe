@@ -1,8 +1,10 @@
 """CustomTkinter dialog for browsing and downloading online Café Desk templates."""
 from __future__ import annotations
 
+import tkinter as tk
 import customtkinter as ctk
 
+from app_ui import BG, BORDER, FONT, GREEN, GREEN_HOVER, INK, MUTED, SOFT, WHITE
 from online_templates import (
     VALID_CATEGORIES,
     delete_downloaded_template,
@@ -19,17 +21,21 @@ class OnlineTemplatesDialog(ctk.CTkToplevel):
         self.title("Online Templates")
         self.geometry("760x540")
         self.minsize(640, 440)
+        self.configure(fg_color=BG)
+        self.transient(master)
+        self.bind("<Escape>", lambda _e: self.destroy())
         self.on_changed = on_changed
         self._items: list[dict] = []
         self._downloaded: dict[tuple[str, str], dict] = {}
 
-        top = ctk.CTkFrame(self)
+        top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", padx=16, pady=(14, 8))
 
         ctk.CTkLabel(
             top,
             text="Online Templates",
-            font=ctk.CTkFont(size=18, weight="bold"),
+            text_color=INK,
+            font=ctk.CTkFont(family=FONT, size=18, weight="bold"),
         ).pack(side="left", padx=(4, 12))
 
         self.category_var = ctk.StringVar(value="all")
@@ -38,6 +44,8 @@ class OnlineTemplatesDialog(ctk.CTkToplevel):
             values=["all", *VALID_CATEGORIES],
             variable=self.category_var,
             command=lambda _v: self._render_list(),
+            fg_color=GREEN,
+            button_color=GREEN_HOVER,
             width=130,
         )
         self.category_menu.pack(side="left", padx=6)
@@ -46,14 +54,29 @@ class OnlineTemplatesDialog(ctk.CTkToplevel):
             top,
             text="Refresh",
             width=96,
+            fg_color=SOFT,
+            hover_color="#40506D",
+            text_color="#E1E8F6",
             command=self.refresh_catalog,
         )
         self.refresh_btn.pack(side="right", padx=4)
 
-        self.status_label = ctk.CTkLabel(self, text="Loading online templates...", anchor="w")
+        self.status_label = ctk.CTkLabel(
+            self,
+            text="Loading online templates...",
+            text_color=MUTED,
+            anchor="w",
+            font=ctk.CTkFont(family=FONT, size=12),
+        )
         self.status_label.pack(fill="x", padx=20, pady=(0, 6))
 
-        self.scroll = ctk.CTkScrollableFrame(self)
+        self.scroll = ctk.CTkScrollableFrame(
+            self,
+            fg_color=WHITE,
+            corner_radius=12,
+            border_width=1,
+            border_color=BORDER,
+        )
         self.scroll.pack(fill="both", expand=True, padx=16, pady=(0, 14))
 
         self.refresh_catalog()
@@ -78,11 +101,23 @@ class OnlineTemplatesDialog(ctk.CTkToplevel):
 
         def _deliver(result):
             rows, err = result
-            self.after(0, lambda: self._on_loaded(rows, err))
+            events = getattr(self.master, "events", None)
+            if events is not None:
+                events.put(("ok", lambda _r: self._on_loaded(rows, err), None))
+                return
+            try:
+                self.after(0, lambda: self._on_loaded(rows, err))
+            except (RuntimeError, tk.TclError):
+                pass
 
         WorkerPool().run(worker, on_result=_deliver)
 
     def _on_loaded(self, rows: list[dict], err: str | None):
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
         self.refresh_btn.configure(state="normal")
         if err:
             self.status_label.configure(
@@ -110,7 +145,7 @@ class OnlineTemplatesDialog(ctk.CTkToplevel):
             ctk.CTkLabel(
                 self.scroll,
                 text="No templates found for this category.",
-                text_color="gray",
+                text_color=MUTED,
             ).pack(pady=24)
             return
 
@@ -120,8 +155,14 @@ class OnlineTemplatesDialog(ctk.CTkToplevel):
             local = self._downloaded.get((cat, slug))
             ver = int(item.get("version") or 1)
 
-            row = ctk.CTkFrame(self.scroll)
-            row.pack(fill="x", padx=6, pady=5)
+            row = ctk.CTkFrame(
+                self.scroll,
+                fg_color="#131B2A",
+                corner_radius=10,
+                border_width=1,
+                border_color=BORDER,
+            )
+            row.pack(fill="x", padx=8, pady=5)
 
             info = ctk.CTkFrame(row, fg_color="transparent")
             info.pack(side="left", fill="both", expand=True, padx=10, pady=8)
@@ -132,7 +173,8 @@ class OnlineTemplatesDialog(ctk.CTkToplevel):
             ctk.CTkLabel(
                 info,
                 text=badge,
-                font=ctk.CTkFont(size=14, weight="bold"),
+                text_color=INK,
+                font=ctk.CTkFont(family=FONT, size=14, weight="bold"),
                 anchor="w",
             ).pack(fill="x")
 
@@ -142,7 +184,7 @@ class OnlineTemplatesDialog(ctk.CTkToplevel):
                     info,
                     text=desc,
                     anchor="w",
-                    text_color="gray75",
+                    text_color=MUTED,
                     wraplength=460,
                     justify="left",
                 ).pack(fill="x", pady=(2, 0))

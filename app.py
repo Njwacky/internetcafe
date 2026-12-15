@@ -11,6 +11,7 @@ from PIL import Image, ImageOps
 import logging_utils
 from logging_utils import logger, log_exception
 from ctk_safety import install_ctk_entry_guard, safe_destroy
+from app_ui import clear_label_image
 from workers import BackgroundTasks
 from app_state import SessionState
 from app_pctime import PCTimeMixin
@@ -120,7 +121,7 @@ def entry(parent,placeholder='',**kw): return ctk.CTkEntry(parent,placeholder_te
 
 class CafeDesk(PCTimeMixin, UIShellMixin, ctk.CTk):
     def __init__(self):
-        super().__init__(); self.title('Café Desk'); self.geometry('1250x800'); self.minsize(950,680); self.configure(fg_color=BG)
+        super().__init__(); self.title('Café Desk'); self.geometry('1250x800'); self.minsize(1020,680); self.configure(fg_color=BG)
         self.events=queue.Queue(); self.busy=False; self.idle=privacy.IdleLock(300); self.recovery_enabled=False; self.session_temp=tempfile.TemporaryDirectory(prefix='cafedesk-'); self.protocol('WM_DELETE_WINDOW',self.close_app); self.cv_photo=None; self.cv_thumbnail=None; self.doc_preview_page=1; self.doc_preview_total=1; self.doc_preview_image=None; self.doc_preview_label=None; self.doc_preview_page_label=None; self.company_cell=None; self.role_label_widget=None; self.company_label_widget=None; self.sheet={'items':[],'preset':'4 per page','page':0,'selected':None,'mode':'Fit whole image','brightness':100,'gray':False}; self.card_state={'kind':'Business card','template':cards_renderer.CARD_NAMES[0],'sheet':cards_renderer.SHEET_OPTIONS['Business card'][0][0],'crop_marks':True,'photo':None,'business_fields':cards_renderer.default_fields('Business card'),'invitation_fields':cards_renderer.default_fields('Invitation card')}; self.form_state=forms_renderer.default_form_spec(); self.staff_unlocked=False; self.failed_attempts=0; self.lockout_until=0; self.receipt_items=[]; self.receipt_currency=None; self.receipt_token=uuid.uuid4().hex; self.receipt_timestamp=None; self.receipt_business=None; self.receipt_recorded=False; self.ocr_text=''; self.ocr_editor=None; self.ocr_images=[]; self.ocr_selected_index=None; self.ocr_scan_animating=True; self.pdf_files=[]; self.image_files=[]; self.split_source=''; self.split_preview_fingerprint=None; self.unlock_pdf_source=''; self.scanner_devices=[]; self.scanner_device_id=None; self.scanned_pages=[]; self.doc_type=ctk.StringVar(value=CATEGORIES[0]); self.template=ctk.StringVar(value=NAMES[0]); self.ai_provider=ctk.StringVar(value='Auto-detect from API key'); self.ai_custom_url=ctk.StringVar(); self.model=ctk.StringVar(value='gpt-4o-mini'); self.key=ctk.StringVar(); self.ai_generation=0; self.values={k:ctk.StringVar() for k in LABELS}; self.status=ctk.StringVar(value=f'Ready  •  v{APP_BUILD}  •  Local document processing')
         # Keep the durable-log secret redactor in step with the key no matter how it
         # enters memory (typing/pasting into the masked entry, programmatic set, clear).
@@ -1611,8 +1612,8 @@ class CafeDesk(PCTimeMixin, UIShellMixin, ctk.CTk):
         lines_box=ctk.CTkScrollableFrame(box,fg_color='#0E1524',border_color=BORDER,border_width=1,corner_radius=10);lines_box.pack(fill='x',padx=20,pady=(0,10))
         line_widgets=[]
         def render_lines():
-            for w in line_widgets:
-                try:w.destroy()
+            for lrow,_bill in line_widgets:
+                try:lrow.destroy()
                 except Exception:pass
             line_widgets.clear()
             if not self.receipt_items:
@@ -1966,6 +1967,7 @@ class CafeDesk(PCTimeMixin, UIShellMixin, ctk.CTk):
                     details.delete('1.0','end')
         for widget in self.long_fields.values():
             if widget.winfo_exists(): widget.delete('1.0','end')
+        self._sync_cards_hook=None; self._sync_forms_hook=None
         self.recovery_enabled=False; self.delete_recovery_copies(notify=False)
         self._set_key_memory(''); self.ai_generation+=1; self.staff_unlocked=False; self.update_lock_button(); self.receipt_items=[]; self.receipt_currency=None; self.receipt_token=uuid.uuid4().hex; self.receipt_timestamp=None; self.receipt_business=None; self.receipt_recorded=False; self.ocr_text=''; self.ocr_images=[]; self.ocr_selected_index=None; self.ocr_scan_animating=True; self.cv_photo=None; self.cv_thumbnail=None; self.sheet={'items':[],'preset':'4 per page','page':0,'selected':None,'mode':'Fit whole image','brightness':100,'gray':False}; self.card_state={'kind':'Business card','template':cards_renderer.CARD_NAMES[0],'sheet':cards_renderer.SHEET_OPTIONS['Business card'][0][0],'crop_marks':True,'photo':None,'business_fields':cards_renderer.default_fields('Business card'),'invitation_fields':cards_renderer.default_fields('Invitation card')}; self.form_state=forms_renderer.default_form_spec()
         if self.ocr_editor and self.ocr_editor.winfo_exists(): self.ocr_editor.delete('1.0','end')
@@ -2387,7 +2389,7 @@ class CafeDesk(PCTimeMixin, UIShellMixin, ctk.CTk):
         text=self.current_text()
         if not text:
             self.doc_preview_image=None
-            self.doc_preview_label.configure(image=None,text='Click "Create draft →"\nor type in the editor,\nthen click "↻ Refresh"\nto preview the A4 PDF.')
+            clear_label_image(self.doc_preview_label,'Click "Create draft →"\nor type in the editor,\nthen click "↻"\nto preview the A4 PDF.')
             if self.doc_preview_page_label and self.doc_preview_page_label.winfo_exists():
                 self.doc_preview_page_label.configure(text='Page 1 / 1')
             return
