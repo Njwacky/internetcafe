@@ -154,11 +154,11 @@ class IntegrationTests(unittest.TestCase):
             settings_store.set_pin(PIN)
             store.save_key(KEY, PIN)
             self.assertEqual(store.key_path(), Path(d) / store.FILE_NAME)
-            self.assertNotIn(KEY, settings_store.settings_path().read_text())
+            self.assertNotIn(KEY, settings_store.settings_path().read_text(encoding="utf-8"))
             out = Path(d).parent / (Path(d).name + "-export.cafeshop.json")
             try:
                 settings_store.export_shop_profile_pack(out)
-                exported = out.read_text()
+                exported = out.read_text(encoding="utf-8")
                 self.assertNotIn(KEY, exported)
                 self.assertNotIn("ciphertext", exported)
             finally:
