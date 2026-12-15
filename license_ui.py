@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from tkinter import filedialog, messagebox
+import tkinter as tk
 from pathlib import Path
 import customtkinter as ctk
 
@@ -10,6 +11,7 @@ import cloud_sync
 import license_guard
 import services
 import settings_store
+from workers import WorkerPool
 
 BG = '#101522'
 WHITE = '#1B2333'
@@ -44,11 +46,42 @@ def _btn(parent, text, cmd, secondary=False, **kw):
     return ctk.CTkButton(parent, **opts)
 
 
+def _run_ui_async(widget, fn, on_done):
+    """Run ``fn()`` off the Tk main thread and deliver ``(value, error)`` back safely."""
+    def _work():
+        try:
+            return fn(), None
+        except Exception as exc:
+            return None, exc
+
+    def _deliver(result):
+        val, err = result
+        def _finish(_r=None):
+            try:
+                if not widget.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            on_done(val, err)
+
+        events = getattr(widget, 'events', None) or getattr(getattr(widget, 'master', None), 'events', None)
+        if events is not None:
+            events.put(('ok', _finish, None))
+            return
+        try:
+            widget.after(0, _finish)
+        except (RuntimeError, tk.TclError):
+            pass
+
+    WorkerPool().run(_work, on_result=_deliver)
+
+
 def open_license_request(parent, machine_id=None):
     """Ask for the business owner's contact details before submitting a request."""
     dlg = ctk.CTkToplevel(parent)
     dlg.title('Request a Café Desk license')
     dlg.geometry('480x440')
+    dlg.configure(fg_color=BG)
     dlg.transient(parent)
     dlg.grab_set()
     mid = machine_id or license_guard.get_machine_id()
@@ -58,19 +91,23 @@ def open_license_request(parent, machine_id=None):
     fields = {}
     for key, caption in (('name', 'Your name'), ('company', 'Company / shop name'), ('phone', 'Phone number')):
         _lbl(dlg, caption, size=12, bold=True).pack(anchor='w', padx=24, pady=(6, 2))
-        fields[key] = ctk.CTkEntry(dlg, height=36)
+        fields[key] = ctk.CTkEntry(dlg, height=36, border_color=BORDER, fg_color='#121A29', text_color=INK)
         fields[key].pack(fill='x', padx=24)
     def submit():
-        send.configure(state='disabled')
-        try:
-            cloud_sync.request_license_with_contact(settings_store.load_settings(), machine_id=mid,
-                name=fields['name'].get(), company=fields['company'].get(), phone=fields['phone'].get())
-        except Exception as exc:
-            messagebox.showerror('Request not sent', str(exc), parent=dlg)
-            send.configure(state='normal')
-            return
-        messagebox.showinfo('Request sent', 'Your request was sent to the Café Desk team. Once approved, use Check online approval.', parent=dlg)
-        dlg.destroy()
+        send.configure(state='disabled', text='Sending…')
+        payload = {k: fields[k].get() for k in ('name', 'company', 'phone')}
+        def _on_done(_val, err):
+            if err is not None:
+                messagebox.showerror('Request not sent', str(err), parent=dlg)
+                send.configure(state='normal', text='Send request')
+                return
+            messagebox.showinfo('Request sent', 'Your request was sent to the Café Desk team. Once approved, use Check online approval.', parent=dlg)
+            dlg.destroy()
+        _run_ui_async(
+            dlg,
+            lambda: cloud_sync.request_license_with_contact(settings_store.load_settings(), machine_id=mid, **payload),
+            _on_done,
+        )
     send = _btn(dlg, 'Send request', submit)
     send.pack(anchor='w', padx=24, pady=18)
 
@@ -223,32 +260,38 @@ class ActivationWindow(ctk.CTk):
                     parent=self,
                 )
                 return
-            try:
-                res = cloud_sync.sync_machine_entitlements_from_cloud(cfg, machine_id=self.machine_id)
-            except Exception as exc:
-                messagebox.showerror('Online check could not complete', str(exc), parent=self)
-                return
-            status = license_guard.current_license_status()
-            if status.get('valid'):
-                self.activated_info = status
-                messagebox.showinfo(
-                    'Activated online',
-                    'Your approved key was downloaded and applied:\n• ' +
-                    '\n• '.join(res.get('activated') or ['Computer activated']),
-                    parent=self,
-                )
-                self.destroy()
-            elif res.get('revoked'):
-                messagebox.showwarning('License paused',
-                    'This license has been paused. Contact the Café Desk team to request approval again.\n\n' +
-                    '\n'.join(res.get('revocation_reasons') or []), parent=self)
-            else:
-                messagebox.showinfo(
-                    'Nothing approved yet',
-                    f'No active online licence was found for Machine ID {self.machine_id}.\n\n'
-                    'Send your Machine ID to the Café Desk team first, then try again.',
-                    parent=self,
-                )
+            cloud_btn.configure(state='disabled', text='Checking…')
+            def _on_done(res, err):
+                cloud_btn.configure(state='normal', text='Check online approval')
+                if err is not None:
+                    messagebox.showerror('Online check could not complete', str(err), parent=self)
+                    return
+                status = license_guard.current_license_status()
+                if status.get('valid'):
+                    self.activated_info = status
+                    messagebox.showinfo(
+                        'Activated online',
+                        'Your approved key was downloaded and applied:\n• ' +
+                        '\n• '.join(res.get('activated') or ['Computer activated']),
+                        parent=self,
+                    )
+                    self.destroy()
+                elif res.get('revoked'):
+                    messagebox.showwarning('License paused',
+                        'This license has been paused. Contact the Café Desk team to request approval again.\n\n' +
+                        '\n'.join(res.get('revocation_reasons') or []), parent=self)
+                else:
+                    messagebox.showinfo(
+                        'Nothing approved yet',
+                        f'No active online licence was found for Machine ID {self.machine_id}.\n\n'
+                        'Send your Machine ID to the Café Desk team first, then try again.',
+                        parent=self,
+                    )
+            _run_ui_async(
+                self,
+                lambda: cloud_sync.sync_machine_entitlements_from_cloud(cfg, machine_id=self.machine_id),
+                _on_done,
+            )
 
         def load_file():
             chosen = filedialog.askopenfilename(
@@ -271,9 +314,8 @@ class ActivationWindow(ctk.CTk):
         actions.pack(fill='x', padx=28, pady=(0, 8))
         _btn(actions, 'Activate this computer', do_activate, fg_color=LIME, hover_color='#A9EB65',
              text_color='#142018', width=210, height=42).pack(side='left', padx=(0, 10))
-        _btn(actions, 'Check online approval', check_cloud_approval, secondary=True, width=190, height=42).pack(
-            side='left'
-        )
+        cloud_btn = _btn(actions, 'Check online approval', check_cloud_approval, secondary=True, width=190, height=42)
+        cloud_btn.pack(side='left')
 
         secondary = ctk.CTkFrame(outer, fg_color='transparent')
         secondary.pack(fill='x', padx=28, pady=(0, 18))
@@ -389,7 +431,7 @@ def open_addon_modal(
     dlg = ctk.CTkToplevel(parent)
     dlg.title(f'Activate Paid Add-on — {feature_title}')
     dlg.geometry('680x580' if feature == license_guard.FEATURE_SCAN_PAGES else '680x500')
-    dlg.minsize(600, 540 if feature == license_guard.FEATURE_SCAN_PAGES else 460)
+    dlg.minsize(640, 540 if feature == license_guard.FEATURE_SCAN_PAGES else 460)
     dlg.configure(fg_color=BG)
     dlg.transient(parent)
     dlg.grab_set()
@@ -521,32 +563,42 @@ def open_addon_modal(
                 parent=dlg,
             )
             return
-        try:
-            res = cloud_sync.sync_machine_entitlements_from_cloud(cfg, machine_id=mid)
-        except Exception as exc:
-            messagebox.showerror('Online Check Failed', str(exc), parent=dlg)
-            return
-        st = license_guard.current_addon_status(feature)
-        if st.get('valid'):
-            messagebox.showinfo(
-                f'{feature_title} Unlocked Online!',
-                f'{feature_title} was approved by the admin and activated automatically until {st.get("expires_at")}.',
-                parent=dlg,
-            )
-            dlg.destroy()
-            if callable(on_updated):
-                on_updated(st)
-        else:
-            messagebox.showinfo(
-                'Not Approved Online Yet',
-                f'No active online {feature_title} approval was found yet for Machine ID {mid}.',
-                parent=dlg,
-            )
+        if online_btn is not None:
+            online_btn.configure(state='disabled', text='Checking…')
+        def _on_done(_res, err):
+            if online_btn is not None:
+                online_btn.configure(state='normal', text='Check Online Approval')
+            if err is not None:
+                messagebox.showerror('Online Check Failed', str(err), parent=dlg)
+                return
+            st = license_guard.current_addon_status(feature)
+            if st.get('valid'):
+                messagebox.showinfo(
+                    f'{feature_title} Unlocked Online!',
+                    f'{feature_title} was approved by the admin and activated automatically until {st.get("expires_at")}.',
+                    parent=dlg,
+                )
+                dlg.destroy()
+                if callable(on_updated):
+                    on_updated(st)
+            else:
+                messagebox.showinfo(
+                    'Not Approved Online Yet',
+                    f'No active online {feature_title} approval was found yet for Machine ID {mid}.',
+                    parent=dlg,
+                )
+        _run_ui_async(
+            dlg,
+            lambda: cloud_sync.sync_machine_entitlements_from_cloud(cfg, machine_id=mid),
+            _on_done,
+        )
 
-    _btn(row, 'Activate Add-on', apply_addon, fg_color=LIME, hover_color='#A9EB65', text_color='#142018', width=170).pack(
+    _btn(row, 'Activate Add-on', apply_addon, fg_color=LIME, hover_color='#A9EB65', text_color='#142018', width=155).pack(
         side='left', padx=(0, 8)
     )
+    online_btn = None
     if feature != license_guard.FEATURE_SCAN_PAGES:
-        _btn(row, 'Check Online Approval', check_addon_online, secondary=True, width=185).pack(side='left', padx=(0, 8))
-    _btn(row, 'Load file…', browse_addon, secondary=True, width=115).pack(side='left', padx=(0, 8))
-    _btn(row, 'Cancel', dlg.destroy, secondary=True, width=85).pack(side='right')
+        online_btn = _btn(row, 'Check Online Approval', check_addon_online, secondary=True, width=175)
+        online_btn.pack(side='left', padx=(0, 8))
+    _btn(row, 'Load file…', browse_addon, secondary=True, width=105).pack(side='left', padx=(0, 8))
+    _btn(row, 'Cancel', dlg.destroy, secondary=True, width=80).pack(side='right')

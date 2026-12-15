@@ -43,23 +43,30 @@ def button_row(parent,padx=None,pady=BTN_PADY,wrap=BTN_WRAP):
     """A transparent container for one horizontal group of buttons, with even gaps."""
     row=ctk.CTkFrame(parent,fg_color='transparent')
     row.pack(fill='x',padx=padx or 20,pady=pady)
-    row._cd_wrap=wrap; row._cd_used=0
     return row
 
 
 def action_row(parent,primary=(),secondary=(),ghost=(),padx=20,pady=BTN_PADY,wrap=BTN_WRAP):
     """Lay out a card's actions as ONE ordered group on a consistent grid."""
     row=button_row(parent,padx=padx,pady=pady,wrap=wrap)
-    made=[]
     for spec,opts in ((primary,{}),(secondary,{'secondary':True}),(ghost,{'ghost':True})):
         for text,cmd in spec:
-            made.append(button(row,text,cmd,**opts).pack(side='left',padx=(0,BTN_PADX)))
+            button(row,text,cmd,**opts).pack(side='left',padx=(0,BTN_PADX))
     return row
 
 
 def utility_row(parent,padx=20,pady=(0,10)):
     """Small right-aligned utilities (Copy / Open) kept visually quieter than actions."""
     return button_row(parent,padx=padx,pady=pady)
+
+
+def clear_label_image(widget,text=''):
+    """Clear a CTkLabel's image completely (including the underlying Tk label)."""
+    widget.configure(image=None,text=text)
+    try:
+        widget._label.configure(image='')
+    except (AttributeError,tk.TclError):
+        pass
 
 
 def card(parent,**kw):

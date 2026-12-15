@@ -249,7 +249,7 @@ class SealedBookTests(unittest.TestCase):
         # to a fresh book with a warning, not raise ForeignSealedError.
         other = self.root / 'other-machine'
         payload = json.dumps(session_billing.fresh_book()).encode('utf-8')
-        blob = local_crypto.seal_bytes(payload, base_dir=other, sensitive=False)
+        with patch.object(local_crypto, '_dpapi_available', return_value=False): blob = local_crypto.seal_bytes(payload, base_dir=other, sensitive=False)
         path = session_billing.book_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(blob)

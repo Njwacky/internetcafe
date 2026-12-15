@@ -248,14 +248,14 @@ def show_ocr(app, parent, card, label, button):
         modal_state = {'y': 2.0, 'dir': 1, 'after': None}
 
         def big_tick():
-            if not big_canvas.winfo_exists():
+            if not big_canvas.winfo_exists() or not state['animating']:
+                modal_state['after'] = None
                 return
             big_canvas.delete('scan_fx')
-            if state['animating']:
-                modal_state['y'], modal_state['dir'] = scan_step(modal_state['y'], modal_state['dir'], 2, max(3, lh - 2), speed=5.0)
-                y = modal_state['y']
-                big_canvas.create_line(0, y, lw, y, fill='#55C96A', width=5, tags='scan_fx')
-                big_canvas.create_line(0, y, lw, y, fill='#B9FF70', width=2, tags='scan_fx')
+            modal_state['y'], modal_state['dir'] = scan_step(modal_state['y'], modal_state['dir'], 2, max(3, lh - 2), speed=5.0)
+            y = modal_state['y']
+            big_canvas.create_line(0, y, lw, y, fill='#55C96A', width=5, tags='scan_fx')
+            big_canvas.create_line(0, y, lw, y, fill='#B9FF70', width=2, tags='scan_fx')
             modal_state['after'] = big_canvas.after(35, big_tick)
 
         def close_big():

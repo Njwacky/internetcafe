@@ -22,6 +22,7 @@ import phone_upload
 import print_engine
 import settings_store
 import usb_drives
+from app_ui import clear_label_image
 from print_inbox import InboxError, PrintInbox, SOURCES
 
 BG = '#101522'; WHITE = '#1B2333'; INK = '#F2F4FA'; MUTED = '#A2ACC5'; GREEN = '#445A86'
@@ -35,11 +36,7 @@ SOURCE_BADGE = {'phone': '📱', 'usb': '🔌', 'computer': '💻'}
 
 def _clear_image(widget, text=''):
     """CTkLabel(image=None) leaves the old Tk image showing; clear the inner label too."""
-    widget.configure(image=None, text=text)
-    try:
-        widget._label.configure(image='')
-    except (AttributeError, tk.TclError):
-        pass
+    clear_label_image(widget, text)
 
 
 def current_wifi_name() -> str:
@@ -545,12 +542,14 @@ class _PrintStationView:
         win = ctk.CTkToplevel(self.app)
         win.title('Print from your phone')
         win.configure(fg_color='#FFFFFF')
-        win.geometry('620x760')
+        h_win = min(700, max(560, win.winfo_screenheight() - 90))
+        win.geometry(f'580x{h_win}')
+        win.minsize(520, 560)
         win.transient(self.app)
         ctk.CTkLabel(win, text=self.app.business_name.get(), text_color='#101522',
-                     font=ctk.CTkFont(family=FONT, size=26, weight='bold')).pack(pady=(26, 4))
+                     font=ctk.CTkFont(family=FONT, size=24, weight='bold')).pack(pady=(20, 4))
         ctk.CTkLabel(win, text='Print from your phone', text_color='#2A3550',
-                     font=ctk.CTkFont(family=FONT, size=20, weight='bold')).pack(pady=(0, 10))
+                     font=ctk.CTkFont(family=FONT, size=18, weight='bold')).pack(pady=(0, 8))
         holder = {}
 
         def draw():
@@ -561,8 +560,8 @@ class _PrintStationView:
                 return
             current = server.urls()
             if current:
-                img = phone_upload.qr_image(current[0], box=10, border=4)
-                holder['img'] = ctk.CTkImage(light_image=img, dark_image=img, size=(400, 400))
+                img = phone_upload.qr_image(current[0], box=9, border=4)
+                holder['img'] = ctk.CTkImage(light_image=img, dark_image=img, size=(340, 340))
                 qr.configure(image=holder['img'])
             win.after(60000, draw)
 
@@ -679,6 +678,11 @@ class _PrintStationView:
 
     def _load_usb_preview(self, page_index=0):
         self._preview_after = None
+        try:
+            if not self.pv_image.winfo_exists() or not self.usb_list.winfo_exists():
+                return
+        except tk.TclError:
+            return
         picks = self._selected_usb_files()
         if not picks:
             return self._show_usb_preview(None)
@@ -781,7 +785,9 @@ class _PrintStationView:
         win = ctk.CTkToplevel(self.app)
         win.title(f'Preview — {info.name}')
         win.configure(fg_color=BG)
-        win.geometry('820x980')
+        h_win = min(860, max(580, win.winfo_screenheight() - 90))
+        win.geometry(f'800x{h_win}')
+        win.minsize(640, 560)
         win.transient(self.app)
         win.after(150, win.lift)
         state = {'page': info.page_index, 'photo': None}
@@ -1066,7 +1072,9 @@ def open_print_dialog(app, station, job):
     win = ctk.CTkToplevel(app)
     win.title(f'Print — {job.name}')
     win.configure(fg_color=BG)
-    win.geometry('760x560')
+    h_win = min(640, max(560, win.winfo_screenheight() - 100))
+    win.geometry(f'780x{h_win}')
+    win.minsize(720, 560)
     win.transient(app)
     win.after(150, win.lift)
     try:

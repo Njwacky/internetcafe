@@ -6,6 +6,7 @@ from tkinter import messagebox,filedialog
 from PIL import Image,ImageOps
 import customtkinter as ctk
 import win32_scanner,services,license_guard,license_ui
+from app_ui import clear_label_image
 from scan_editor import ScanEditor
 
 def show_scanner(app,parent,card,label,button):
@@ -68,7 +69,7 @@ def show_scanner(app,parent,card,label,button):
             with services.open_safe_image(app.scanned_pages[sel[0]]) as image:
                 image=ImageOps.exif_transpose(image).convert('RGB');image.thumbnail((180,220));photo=ctk.CTkImage(light_image=image,dark_image=image,size=image.size)
             preview.configure(text='',image=photo);preview.image=photo
-        except Exception:preview.configure(text='Preview unavailable',image=None);preview.image=None
+        except Exception:clear_label_image(preview,'Preview unavailable');preview.image=None
     listing.bind('<<ListboxSelect>>',show_page)
     def refresh_listing(select=None):
         listing.delete(0,'end')

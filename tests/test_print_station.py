@@ -655,13 +655,11 @@ class SettingsAndWiringTests(unittest.TestCase):
         self.assertEqual(pe.rates_from_settings(data), {'bw': ('B&W page', '2.00'), 'colour': ('Colour page', '6.00')})
 
     def test_app_wires_print_station(self):
+        ui_shell_src = (REPO / 'ui_shell.py').read_text(encoding='utf-8')
+        self.assertIn("('Print station','⎙')", ui_shell_src)
+        self.assertIn("'Print station':lambda:print_ui.show_print_station(", ui_shell_src)
         src = (REPO / 'app.py').read_text(encoding='utf-8')
-        shell = (REPO / 'ui_shell.py').read_text(encoding='utf-8')
-        # The sidebar entry and screen dispatch moved to the UI shell mixin that
-        # CafeDesk composes; shutdown and the print-station hooks stay in app.py.
-        self.assertIn('from ui_shell import UIShellMixin', src)
-        self.assertIn("('Print station','⎙')", shell)
-        self.assertIn("'Print station':lambda:print_ui.show_print_station(", shell)
+        self.assertIn('UIShellMixin', src)
         self.assertIn('self.print_station.shutdown()', src)
         tree = ast.parse(src)
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CafeDesk')
